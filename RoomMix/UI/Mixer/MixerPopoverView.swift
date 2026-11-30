@@ -18,10 +18,16 @@ struct MixerPopoverView: View {
                 }
             }
             Divider()
-            Button("Выйти") {
-                NSApplication.shared.terminate(nil)
+            HStack {
+                Button("Выйти") {
+                    NSApplication.shared.terminate(nil)
+                }
+                .keyboardShortcut("q")
+                #if DEBUG
+                Spacer()
+                DebugMenu(store: store)
+                #endif
             }
-            .keyboardShortcut("q")
         }
         .padding()
         .frame(width: 320, alignment: .leading)
@@ -30,3 +36,39 @@ struct MixerPopoverView: View {
         .onDisappear { store.setMetering(false) }
     }
 }
+
+#if DEBUG
+/// Только в Debug-сборке: задержка end-to-end и состояние колец по источникам.
+private struct DebugMenu: View {
+    let store: AppAudioStore
+
+    var body: some View {
+        Menu {
+            if let info = store.engineInfo {
+                Text("Выход: \(info.bufferFrames) кадров @ \(String(Int(info.sampleRate))) Гц, устройство \(ms(info.deviceLatency))")
+            }
+            ForEach(store.sources) { source in
+                if let stats = store.channel(for: source)?.debugStats {
+                    Text(line(name: source.name, stats: stats))
+                }
+            }
+        } label: {
+            Image(systemName: "ladybug")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Debug")
+    }
+
+    private func line(name: String, stats: SourceStream.Stats) -> String {
+        let device = store.engineInfo?.deviceLatency ?? 0
+        let latency = stats.pipeline.map { "\(ms($0 + device)) (конвейер \(ms($0)))" } ?? "—"
+        return "\(name): \(latency) · буфер \(ms(stats.fill)) · underrun \(stats.underrunFrames) · overflow \(stats.overflowFrames)"
+    }
+
+    private func ms(_ seconds: Double) -> String {
+        String(format: "%.1f мс", seconds * 1000)
+    }
+}
+#endif

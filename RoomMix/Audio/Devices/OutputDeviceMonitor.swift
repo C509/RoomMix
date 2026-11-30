@@ -20,8 +20,9 @@ final class OutputDeviceMonitor {
         token = nil
     }
 
-    /// UID текущего выхода - для main sub-device aggregate'а.
-    static func currentOutputUID() throws -> String {
-        try AudioObject.defaultOutputDevice().deviceUID()
+    /// Текущий выход: объект - для движка, UID - для main sub-device aggregate'а.
+    static func currentOutput() throws -> (device: AudioObject, uid: String) {
+        let device = try AudioObject.defaultOutputDevice()
+        return (device, try device.deviceUID())
     }
 }

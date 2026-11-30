@@ -39,7 +39,7 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - [x] 0 Каркас
 - [x] 1 ProcessMonitor
 - [x] 2 MVP-микшер
-- [ ] 3 SpatialEngine
+- [x] 3 SpatialEngine
 - [ ] 4 Комната (UI + 3D)
 - [ ] 5 Акустика
 - [ ] 6 Head tracking

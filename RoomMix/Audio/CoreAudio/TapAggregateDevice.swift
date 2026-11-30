@@ -2,17 +2,20 @@ import CoreAudio
 import Foundation
 import os
 
-/// Приватный aggregate device: основной саб-девайс = текущий выход, вход = один process tap.
-/// IOProc применяет сглаженный gain к звуку tap'а и пишет его в выход.
+/// Приватный aggregate device: основной саб-девайс = текущий выход (общий клок с движком), вход = один process tap.
+/// IOProc только копирует звук tap'а в кольцо `stream`; обработка и вывод - в `SpatialEngine`.
 final class TapAggregateDevice {
     private static let log = Logger(subsystem: "com.local.roommix", category: "TapAggregate")
 
+    let stream: SourceStream
+    /// Размер IO-блока aggregate'а - столько кадров писатель кладёт в кольцо за цикл.
+    let writerFrames: Int
     private let device: AudioObject
-    private let state: UnsafeMutablePointer<TapRenderState>
     private var procID: AudioDeviceIOProcID?
     private var isDestroyed = false
 
-    init(tap: ProcessTapSource, outputUID: String, gain: Float) throws {
+    /// - Parameter readerFrames: размер блока, которым движок читает кольцо (для расчёта запаса).
+    init(tap: ProcessTapSource, outputUID: String, gain: Float, readerFrames: Int) throws {
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "RoomMix Tap",
             kAudioAggregateDeviceUIDKey: "com.local.roommix.aggregate.\(UUID().uuidString)",
@@ -29,22 +32,35 @@ final class TapAggregateDevice {
         let device = try AudioHardware.createAggregateDevice(description)
 
         let sampleRate: Double
+        let writerFrames: Int
         do {
             sampleRate = try device.nominalSampleRate()
+            do {
+                try device.setBufferFrameSize(preferred: SpatialEngine.preferredBufferFrames)
+            } catch {
+                Self.log.error("buffer size: \(String(describing: error), privacy: .public)")
+            }
+            writerFrames = Int(try device.bufferFrameSize())
         } catch {
             try? AudioHardware.destroyAggregateDevice(device)
             throw error
         }
 
-        let state = TapRenderer.makeState(gain: gain, sampleRate: sampleRate)
+        let stream = SourceStream(sampleRate: sampleRate, gain: gain, writerFrames: writerFrames, readerFrames: readerFrames)
         self.device = device
-        self.state = state
+        self.stream = stream
+        self.writerFrames = writerFrames
 
-        // Блок захватывает только тривиальную обёртку над указателем - никакого ARC на IO-потоке.
-        let box = TapRenderStatePointer(pointer: state)
+        // Блок захватывает только тривиальную обёртку над указателями - никакого ARC на IO-потоке.
+        let pointers = stream.pointers
+        let ticksPerFrame = LatencyProbe.ticksPerFrame(sampleRate: sampleRate)
         do {
-            let procID = try device.createIOProc { _, input, _, output, _ in
-                TapRenderer.render(box.pointer, input: input, output: output)
+            let procID = try device.createIOProc { _, input, inputTime, output, _ in
+                let hostTime = (inputTime.pointee.mFlags.rawValue & AudioTimeStampFlags.hostTimeValid.rawValue) != 0
+                    ? inputTime.pointee.mHostTime : 0
+                _ = pointers.ring.pointee.write(input, hostTime: hostTime, ticksPerFrame: ticksPerFrame)
+                // Выход aggregate'а не используем: звук идёт через движок.
+                AudioBufferAccess.zero(output)
             }
             self.procID = procID
             try device.start(procID)
@@ -54,18 +70,8 @@ final class TapAggregateDevice {
         }
     }
 
-    func setGain(_ gain: Float) {
-        guard !isDestroyed else { return }
-        TapRenderer.setTargetGain(gain, in: state)
-    }
-
-    func takePeak() -> Float {
-        guard !isDestroyed else { return 0 }
-        return TapRenderer.takePeak(from: state)
-    }
-
-    /// Stop -> DestroyIOProcID (ждёт конца текущего цикла) -> DestroyAggregate -> освободить RT-состояние.
-    /// Идемпотентно. Tap уничтожает владелец - после этого вызова.
+    /// Stop -> DestroyIOProcID (ждёт конца текущего цикла) -> DestroyAggregate.
+    /// Идемпотентно. Tap уничтожает владелец - после этого вызова. Память кольца живёт в `stream`.
     func destroy() {
         guard !isDestroyed else { return }
         isDestroyed = true
@@ -75,7 +81,6 @@ final class TapAggregateDevice {
             self.procID = nil
         }
         report { try AudioHardware.destroyAggregateDevice(device) }
-        TapRenderer.destroyState(state)
     }
 
     private func report(_ body: () throws -> Void) {
