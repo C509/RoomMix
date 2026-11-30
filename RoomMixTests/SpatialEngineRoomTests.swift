@@ -125,4 +125,39 @@ struct SpatialEngineRoomTests {
         #expect(near > 0.01)
         #expect(far < near * 0.5)
     }
+
+    /// Знак yaw слушателя AVAudio3D (на нём держится `HeadPose.listenerOrientation`):
+    /// источник спереди, слушатель повернулся на yaw = +90° -> источник слева, значит yaw > 0 - вправо.
+    @Test func listenerYawSign() throws {
+        func output(yaw: Float) throws -> (left: Float, right: Float) {
+            let engine = try SpatialEngine(offlineFormat: format)
+            engine.setListenerOrientation(AVAudio3DAngularOrientation(yaw: yaw, pitch: 0, roll: 0))
+            try engine.attach(
+                id: "a", node: makeTone(Pulls()), format: format, stream: nil, mode: .room,
+                position: RoomPosition(x: 0, y: 0, z: -2)
+            )
+            let out = try render(engine, blocks: 20)
+            engine.stop()
+            return out
+        }
+        let turnedRight = try output(yaw: 90)
+        #expect(turnedRight.left > turnedRight.right * 1.5, "yaw +90°: источник спереди должен уйти влево")
+        let turnedLeft = try output(yaw: -90)
+        #expect(turnedLeft.right > turnedLeft.left * 1.5, "yaw −90°: источник спереди должен уйти вправо")
+    }
+
+    /// Ориентация, выставленная на работающем движке, применяется к уже созданному Environment.
+    @Test func listenerOrientationAppliesLive() throws {
+        let engine = try SpatialEngine(offlineFormat: format)
+        try engine.attach(
+            id: "a", node: makeTone(Pulls()), format: format, stream: nil, mode: .room,
+            position: RoomPosition(x: 0, y: 0, z: -2)
+        )
+        let centered = try render(engine, blocks: 10)
+        #expect(abs(centered.left - centered.right) < max(centered.left, centered.right) * 0.2)
+        engine.setListenerOrientation(AVAudio3DAngularOrientation(yaw: 90, pitch: 0, roll: 0))
+        let turned = try render(engine, blocks: 20)
+        #expect(turned.left > turned.right * 1.5)
+        engine.stop()
+    }
 }

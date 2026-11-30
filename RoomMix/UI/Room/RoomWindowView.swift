@@ -29,6 +29,20 @@ struct RoomWindowView: View {
                         .help("Помещение: реверберация и дальность «Фона»")
                         .padding(8)
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if store.headTracker.isConnected {
+                            @Bindable var store = store
+                            Picker("Сцена", selection: $store.sceneAnchor) {
+                                Image(systemName: "display").help("Сцена привязана к экрану").tag(SceneAnchor.screen)
+                                Image(systemName: "person.crop.circle").help("Сцена поворачивается с головой").tag(SceneAnchor.head)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .fixedSize()
+                            .help("Привязка сцены: к экрану или к голове")
+                            .padding(8)
+                        }
+                    }
                     .overlay(alignment: .bottom) {
                         if store.roomSources.isEmpty {
                             Text("Включите \(Image(systemName: "circle.dotted.circle")) у приложения в меню, чтобы поместить его в комнату")

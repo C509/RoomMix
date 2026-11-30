@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Вид сверху: кольца 1/2/4/8 м, слушатель в центре (смотрит вверх), источники-иконки.
+/// Вид сверху: кольца 1/2/4/8 м, слушатель в центре (вверх - экран), источники-иконки.
 /// Колесо мыши над иконкой меняет её высоту.
 struct RoomCanvas: View {
     let store: AppAudioStore
@@ -27,11 +27,8 @@ struct RoomCanvas: View {
                 Canvas { context, _ in drawRings(in: &context, center: center, outer: outer) }
                     .accessibilityHidden(true)
 
-                Image(systemName: "person.fill")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
+                ListenerView(store: store)
                     .position(center)
-                    .accessibilityLabel("Вы")
 
                 ForEach(store.roomSources) { source in
                     if let channel = store.channel(for: source) {

@@ -21,7 +21,6 @@ targets:
         MARKETING_VERSION: "0.0.1"
         CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_FILE: RoomMix/App/Info.plist
-        CODE_SIGN_ENTITLEMENTS: RoomMix/App/RoomMix.entitlements
         # Debug без hardened runtime, чтобы хостовые юнит-тесты грузились при ad-hoc подписи.
         ENABLE_HARDENED_RUNTIME: NO
       configs:

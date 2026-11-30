@@ -9,4 +9,9 @@ GCC_TREAT_WARNINGS_AS_ERRORS = YES
 CODE_SIGN_STYLE = Automatic
 CODE_SIGN_IDENTITY = -
 
+// Restricted entitlements (head-pose, spatial-audio.profile-access) требуют provisioning-профиля:
+// с ad-hoc подписью AMFI убивает процесс при запуске. Поэтому по умолчанию - без них,
+// Local.xcconfig с Team ID может переключить на RoomMix+Spatial.entitlements.
+CODE_SIGN_ENTITLEMENTS = RoomMix/App/RoomMix.entitlements
+
 #include? "Local.xcconfig"

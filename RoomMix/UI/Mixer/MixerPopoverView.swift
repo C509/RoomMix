@@ -59,6 +59,12 @@ private struct DebugMenu: View {
             if let info = store.engineInfo {
                 Text("Выход: \(info.bufferFrames) кадров @ \(String(Int(info.sampleRate))) Гц, устройство \(ms(info.deviceLatency))")
             }
+            if let head = store.headDebug {
+                Text(String(
+                    format: "Голова: %.0f Гц, сэмпл %.1f мс · yaw %.0f° pitch %.0f° roll %.0f°",
+                    head.updatesPerSecond, head.sampleAge * 1000, head.head.yaw, head.head.pitch, head.head.roll
+                ))
+            }
             ForEach(store.sources) { source in
                 if let stats = store.channel(for: source)?.debugStats {
                     Text(line(name: source.name, stats: stats))
