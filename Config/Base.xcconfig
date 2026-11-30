@@ -1,0 +1,12 @@
+// Общие настройки RoomMix. Локальные (Team ID) - в Local.xcconfig, не коммитится.
+MACOSX_DEPLOYMENT_TARGET = 27.0
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
+GCC_TREAT_WARNINGS_AS_ERRORS = YES
+
+// По умолчанию - ad-hoc подпись ("Sign to Run Locally"), работает без Team ID.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+
+#include? "Local.xcconfig"
