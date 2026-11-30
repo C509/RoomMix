@@ -14,10 +14,14 @@ final class AppAudioStore {
     private(set) var sources: [AudioSource] = []
     /// Каналы по bundle ID. Настройки живут всю сессию, даже когда приложение замолчало.
     private(set) var channels: [String: MixerChannel] = [:]
+    /// Параметры выхода движка для Debug-меню.
+    private(set) var engineInfo: SpatialEngine.DebugInfo?
 
     @ObservationIgnored private let monitor = ProcessMonitor()
     @ObservationIgnored private let outputMonitor = OutputDeviceMonitor()
     @ObservationIgnored private let resolver = ProcessInfoResolver()
+    @ObservationIgnored private let engine = SpatialEngine()
+    @ObservationIgnored private var debugElapsed: Float = 0
     @ObservationIgnored private var terminateObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var isRunning = false
     @ObservationIgnored private var names: [String: String] = [:]
@@ -31,7 +35,11 @@ final class AppAudioStore {
     func start() {
         guard !isRunning else { return }
         isRunning = true
-        outputUID = Self.readOutputUID()
+        engine.onReaderBlockSizeChange = { [weak self] frames in
+            guard let self else { return }
+            for channel in channels.values { channel.readerBlockSizeChanged(frames) }
+        }
+        applyOutputDevice()
         outputMonitor.onChange = { [weak self] in self?.outputDeviceChanged() }
         monitor.onChange = { [weak self] processes in self?.update(processes) }
         do {
@@ -57,6 +65,7 @@ final class AppAudioStore {
         outputMonitor.stop()
         outputMonitor.onChange = nil
         for channel in channels.values { channel.disconnect() }
+        engine.stop()
         if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
         terminateObserver = nil
     }
@@ -86,7 +95,7 @@ final class AppAudioStore {
 
         // Каналы создаём до публикации sources, чтобы строка UI сразу нашла свой канал.
         for source in grouped where channels[source.id] == nil {
-            channels[source.id] = MixerChannel(id: source.id)
+            channels[source.id] = MixerChannel(id: source.id, engine: engine)
         }
         if grouped != sources { sources = grouped }
         syncTaps(alive: Set(processes.map(\.objectID)), playing: grouped)
@@ -111,11 +120,12 @@ final class AppAudioStore {
         }
     }
 
-    /// Aggregate привязан к конкретному выходу - при смене пересоздаём все.
+    /// Aggregate привязан к конкретному выходу - при смене пересоздаём все; движок переключаем первым.
     private func outputDeviceChanged() {
-        let newUID = Self.readOutputUID()
-        guard newUID != outputUID else { return }
-        outputUID = newUID
+        let previousUID = outputUID
+        applyOutputDevice()
+        let newUID = outputUID
+        guard newUID != previousUID else { return }
         for (bundleID, channel) in channels where channel.isAttached {
             let processes = channel.tappedProcesses
             channel.disconnect()
@@ -133,14 +143,26 @@ final class AppAudioStore {
         let elapsed = Float(now - lastMeterTick)
         lastMeterTick = now
         for source in sources { channels[source.id]?.tickMeter(elapsed: elapsed) }
+        #if DEBUG
+        debugElapsed += elapsed
+        if debugElapsed >= 0.5 {
+            debugElapsed = 0
+            for source in sources { channels[source.id]?.tickDebug() }
+            let info = engine.debugInfo
+            if info != engineInfo { engineInfo = info }
+        }
+        #endif
     }
 
-    private static func readOutputUID() -> String? {
+    /// Прочитать текущий выход и привязать к нему движок.
+    private func applyOutputDevice() {
         do {
-            return try OutputDeviceMonitor.currentOutputUID()
+            let output = try OutputDeviceMonitor.currentOutput()
+            outputUID = output.uid
+            try engine.setOutputDevice(output.device)
         } catch {
-            log.error("output device: \(String(describing: error), privacy: .public)")
-            return nil
+            if (try? OutputDeviceMonitor.currentOutput()) == nil { outputUID = nil }
+            Self.log.error("output device: \(String(describing: error), privacy: .public)")
         }
     }
 }

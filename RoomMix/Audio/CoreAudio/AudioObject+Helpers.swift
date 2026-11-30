@@ -170,6 +170,33 @@ extension AudioObject {
         }
     }
 
+    /// Записать скалярное свойство фиксированного размера.
+    func write<T: BitwiseCopyable>(
+        _ selector: AudioObjectPropertySelector,
+        _ value: T,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+    ) throws {
+        var address = AudioObjectPropertyAddress(selector, scope: scope, element: element)
+        var value = value
+        try check(AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<T>.size), &value),
+                  selector, "write")
+    }
+
+    /// Размер IO-буфера устройства в кадрах (для IO этого процесса).
+    func bufferFrameSize() throws -> UInt32 {
+        try read(kAudioDevicePropertyBufferFrameSize, as: UInt32.self)
+    }
+
+    /// Попросить IO-буфер `preferred` кадров, в пределах `kAudioDevicePropertyBufferFrameSizeRange`.
+    /// HAL применяет размер к IO нашего процесса, другие клиенты устройства не затрагиваются.
+    func setBufferFrameSize(preferred: UInt32) throws {
+        let range = try read(kAudioDevicePropertyBufferFrameSizeRange, as: AudioValueRange.self)
+        let clamped = UInt32(min(max(Double(preferred), range.mMinimum), range.mMaximum))
+        guard try bufferFrameSize() != clamped else { return }
+        try write(kAudioDevicePropertyBufferFrameSize, clamped)
+    }
+
     /// Текущее устройство вывода по умолчанию.
     static func defaultOutputDevice() throws -> AudioObject {
         let id = try system.read(kAudioHardwarePropertyDefaultOutputDevice, as: AudioObjectID.self)
