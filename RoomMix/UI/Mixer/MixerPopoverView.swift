@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Содержимое поповера: приложения, которые сейчас звучат.
+/// Содержимое поповера: звучащие приложения с громкостью, mute и уровнем.
 struct MixerPopoverView: View {
     let store: AppAudioStore
 
@@ -12,7 +12,9 @@ struct MixerPopoverView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ForEach(store.sources) { source in
-                    AppRowView(source: source)
+                    if let channel = store.channel(for: source) {
+                        AppRowView(source: source, channel: channel)
+                    }
                 }
             }
             Divider()
@@ -24,5 +26,7 @@ struct MixerPopoverView: View {
         .padding()
         .frame(width: 320, alignment: .leading)
         .animation(.default, value: store.sources.map(\.id))
+        .onAppear { store.setMetering(true) }
+        .onDisappear { store.setMetering(false) }
     }
 }
