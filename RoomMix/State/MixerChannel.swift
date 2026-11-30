@@ -10,7 +10,7 @@ final class MixerChannel: Identifiable {
     static let maxVolume: Float = 1.5
     /// Сколько держать память кольца после отключения - страховка от последнего render-цикла.
     static let streamReleaseDelay: Duration = .milliseconds(500)
-    /// Пауза на переключение ветки: gain-ramp рендера (~12 мс до 95 %) успевает дойти до нуля.
+    /// Пауза на переключение ветки / "Фона" / препятствия: gain-ramp рендера (~12 мс до 95 %) успевает дойти до нуля.
     static let modeSwitchMute: Duration = .milliseconds(30)
 
     /// Bundle ID приложения.
@@ -18,11 +18,15 @@ final class MixerChannel: Identifiable {
     var volume: Float = 1 { didSet { applyGain() } }
     var isMuted = false { didSet { applyGain() } }
     /// Выбор пользователя. Реально в комнате источник, только пока выход - наушники (`isRoomActive`).
-    var prefersRoom = false { didSet { if prefersRoom != oldValue { applyMode() } } }
+    var prefersRoom = false { didSet { if prefersRoom != oldValue { syncEngine() } } }
+    /// Пресет источника "Фон": компрессор в ветке комнаты. Позицию ставит `AppAudioStore`.
+    var isBackground = false { didSet { if isBackground != oldValue { syncEngine() } } }
+    /// Препятствие между источником и слушателем.
+    var barrier: AcousticsModel.Barrier = .none { didSet { if barrier != oldValue { syncEngine() } } }
     /// Позиция в комнате (метры, AVAudio3D). `nil` - ещё не размещался; ставит `AppAudioStore`.
     var position: RoomPosition? { didSet { if let position, position != oldValue { smoother.move(id: id, to: position) } } }
     /// Наушники ли сейчас на выходе. Пишет `AppAudioStore`.
-    var roomAvailable = false { didSet { if roomAvailable != oldValue { applyMode() } } }
+    var roomAvailable = false { didSet { if roomAvailable != oldValue { syncEngine() } } }
 
     var isRoomActive: Bool { prefersRoom && roomAvailable }
     /// 0...1 для индикатора.
@@ -34,6 +38,9 @@ final class MixerChannel: Identifiable {
     @ObservationIgnored private let smoother: PositionSmoother
     /// Режим, в котором ветка сейчас подключена в движке.
     @ObservationIgnored private var engineMode: SourceMode = .mixer
+    /// "Фон" и препятствие, как они сейчас выставлены в движке.
+    @ObservationIgnored private var engineBackground = false
+    @ObservationIgnored private var engineBarrier: AcousticsModel.Barrier = .none
     /// Пока идёт переключение ветки, gain держится в нуле.
     @ObservationIgnored private var isSwitchingMode = false
     @ObservationIgnored private var modeSwitchTask: Task<Void, Never>?
@@ -86,6 +93,7 @@ final class MixerChannel: Identifiable {
                 smoother.jump(id: id, to: currentPosition)
                 try engine.attach(id: id, stream: device.stream, mode: wantedMode, position: currentPosition)
                 engineMode = wantedMode
+                applyEffects()
             } catch {
                 // Без движка приложение было бы немым (tap глушит оригинал) - снимаем tap, звук идёт напрямую.
                 device.destroy()
@@ -156,10 +164,26 @@ final class MixerChannel: Identifiable {
         device?.stream.setGain(effectiveGain)
     }
 
-    /// Смена ветки без щелчка: gain -> 0, ждём ramp, переподключаем, gain обратно.
-    /// Повторные переключения во время паузы просто меняют цель - побеждает последнее.
-    private func applyMode() {
-        guard device != nil, modeSwitchTask == nil, wantedMode != engineMode else { return }
+    private var needsEngineSync: Bool {
+        wantedMode != engineMode || isBackground != engineBackground || barrier != engineBarrier
+    }
+
+    private func applyEffects() {
+        engine.setBackground(id: id, isBackground)
+        engine.setBarrier(id: id, barrier)
+        engineBackground = isBackground
+        engineBarrier = barrier
+    }
+
+    /// Привести движок к настройкам канала без щелчка: gain -> 0, ждём ramp, переподключаем ветку /
+    /// включаем компрессор / препятствие, gain обратно. Повторные изменения во время паузы просто
+    /// меняют цель - побеждает последнее. В стерео-ветке "Фон" и препятствие не слышны - сразу.
+    private func syncEngine() {
+        guard device != nil, modeSwitchTask == nil, needsEngineSync else { return }
+        if wantedMode == .mixer, engineMode == .mixer {
+            applyEffects()
+            return
+        }
         isSwitchingMode = true
         applyGain()
         modeSwitchTask = Task { @MainActor [weak self] in
@@ -167,12 +191,15 @@ final class MixerChannel: Identifiable {
             guard let self, !Task.isCancelled else { return }
             let mode = wantedMode
             do {
-                try engine.setMode(id: id, mode)
-                engineMode = mode
-                if mode == .room { smoother.jump(id: id, to: currentPosition) }
+                if mode != engineMode {
+                    try engine.setMode(id: id, mode)
+                    engineMode = mode
+                    if mode == .room { smoother.jump(id: id, to: currentPosition) }
+                }
             } catch {
                 Self.log.error("\(self.id, privacy: .public) mode: \(String(describing: error), privacy: .public)")
             }
+            applyEffects()
             modeSwitchTask = nil
             isSwitchingMode = false
             applyGain()

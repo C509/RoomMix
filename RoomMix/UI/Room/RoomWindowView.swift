@@ -18,6 +18,17 @@ struct RoomWindowView: View {
                 )
             } else {
                 RoomCanvas(store: store)
+                    .overlay(alignment: .topLeading) {
+                        @Bindable var store = store
+                        Picker("Помещение", selection: $store.roomPreset) {
+                            ForEach(RoomPreset.allCases) { preset in Text(preset.title).tag(preset) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                        .help("Помещение: реверберация и дальность «Фона»")
+                        .padding(8)
+                    }
                     .overlay(alignment: .bottom) {
                         if store.roomSources.isEmpty {
                             Text("Включите \(Image(systemName: "circle.dotted.circle")) у приложения в меню, чтобы поместить его в комнату")

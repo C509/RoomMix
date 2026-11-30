@@ -12,6 +12,9 @@ struct RoomPosition: Equatable, Sendable {
 
     /// Расстояние в горизонтальной плоскости (то, что видно на виде сверху).
     var horizontalDistance: Float { (x * x + z * z).squareRoot() }
+
+    /// Полное расстояние до слушателя (с высотой) - для акустики.
+    var distance: Float { (x * x + y * y + z * z).squareRoot() }
 }
 
 /// Геометрия вида сверху: метры <-> точки канваса. Не акустика - только раскладка UI.
