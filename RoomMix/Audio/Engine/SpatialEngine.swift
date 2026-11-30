@@ -56,6 +56,11 @@ final class SpatialEngine {
     private(set) var roomPreset: RoomPreset = .default
     private var device: AudioObject?
     private var configObserver: (any NSObjectProtocol)?
+    /// Ориентация головы слушателя (сцена "к экрану" без entitlement'а). Хранится, чтобы применить
+    /// и к Environment, созданному позже.
+    private var listenerOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
+    /// Head tracking силами AVAudioEngine (только с entitlement `coremotion.head-pose`).
+    private var systemHeadTracking = false
 
     /// Вызывается после перезапуска движка с новым размером блока читателя (кадры).
     var onReaderBlockSizeChange: ((Int) -> Void)?
@@ -169,6 +174,19 @@ final class SpatialEngine {
         roomPreset = preset
         if let environment { Self.configureReverb(environment, preset: preset) }
         for source in sources.values { applyDistance(source) }
+    }
+
+    /// Ориентация слушателя, градусы AVAudio3D. Сглаживание - на стороне вызывающего (`HeadTracker`).
+    func setListenerOrientation(_ orientation: AVAudio3DAngularOrientation) {
+        listenerOrientation = orientation
+        environment?.listenerAngularOrientation = orientation
+    }
+
+    /// `isListenerHeadTrackingEnabled`: AVAudioEngine сам поворачивает слушателя по датчикам наушников.
+    /// Без entitlement'а `com.apple.developer.coremotion.head-pose` не включать.
+    func setSystemHeadTracking(_ enabled: Bool) {
+        systemHeadTracking = enabled
+        environment?.isListenerHeadTrackingEnabled = enabled
     }
 
     /// "Фон": мягкий компрессор на ветке комнаты. Щелчок от включения убирает вызывающий (gain -> 0).
@@ -311,6 +329,8 @@ final class SpatialEngine {
         let node = AVAudioEnvironmentNode()
         node.outputType = .headphones
         node.listenerPosition = AVAudio3DPoint(x: 0, y: 0, z: 0)
+        node.listenerAngularOrientation = listenerOrientation
+        node.isListenerHeadTrackingEnabled = systemHeadTracking
         // Закон обратных расстояний: −6 дБ на удвоение от 1 м, дальше 15 м не затухает (SPEC §2.3).
         let attenuation = node.distanceAttenuationParameters
         attenuation.distanceAttenuationModel = .inverse

@@ -42,11 +42,11 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - [x] 3 SpatialEngine
 - [x] 4 Комната (UI + 3D)
 - [x] 5 Акустика
-- [ ] 6 Head tracking
-  - В режиме Комната сейчас нет head tracking: сцена поворачивается с головой (ожидаемо до этапа 6).
-  - В режиме Микшер наш выход обрабатывается системным Spatial Audio с head tracking - похоже, `AVGameBypassSystemSpatialAudio` на него не действует. Проверить, нужен ли ключ иначе / другой механизм.
-  - Задержка реакции на поворот (Bluetooth 160 мс + наш конвейер ~17 мс) заметна - измерить motion-to-sound, сравнить с RoomMix выключенным.
+- [x] 6 Head tracking (fallback `CMHeadphoneMotionManager`, «К экрану / К голове», стрелка головы; проверено на слух)
+  - Путь с entitlement'ами (head-pose, персональный HRTF) включается через `Local.xcconfig` (см. example) и не проверен: нет Apple ID / профиля.
 - [ ] 7 Полировка
+  - В режиме Микшер наш выход, похоже, обрабатывается системным Spatial Audio с head tracking, хотя `AVGameBypassSystemSpatialAudio` прочитан (лог при старте). Выяснить другой механизм.
+  - Задержка реакции на поворот (Bluetooth 160 мс + конвейер ~17 мс + сэмплы датчиков) заметна - измерить motion-to-sound, сравнить с RoomMix выключенным.
   - Переподключение наушников: движок иногда перестаёт опрашивать source-ноды (overflow растёт, лечится перезапуском). Нужен watchdog: кольцо полное > ~0,5 с -> пересоздать канал.
   - Пересоздавать aggregate + движок не только при смене default device, но и при смене частоты / формата текущего (гипотеза: «странный» звук Safari после переподключения и при включении head tracking на AirPods).
   - При исчезновении устройства aggregate'ы какое-то время ссылаются на мёртвый объект (`no object with given ID`, `server failed to start`) - уничтожать сразу по `kAudioDevicePropertyDeviceIsAlive`.
@@ -65,3 +65,6 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - `AVAudioEnvironmentNode` с `format: nil` выбирает 44,1 кГц - подключать явным форматом источников.
 - У Dynamics Processor нет параметра ratio: сжатие = `Threshold` + `HeadRoom` (3:1 -> headroom = −threshold/3).
 - `auAudioUnit` устарел в macOS 27 - использовать `withAUAudioUnit`.
+- Restricted entitlements (`com.apple.developer.coremotion.head-pose`, `...spatial-audio.profile-access`) с ad-hoc подписью: `codesign` проходит, но AMFI убивает процесс при запуске (exit 137). Нужен provisioning-профиль; по умолчанию `CODE_SIGN_ENTITLEMENTS` в `Base.xcconfig` - без них.
+- Персональный HRTF: в AVFAudio для macOS публичного API нет (PHASE `RenderingMode.client` - только visionOS). Только entitlement.
+- `listenerAngularOrientation`: yaw > 0 - поворот слушателя вправо; у CoreMotion yaw > 0 - влево (`HeadPose`, тест `listenerYawSign`).

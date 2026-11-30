@@ -2,3 +2,7 @@
 // С постоянной подписью TCC не переспрашивает доступ к звуку после каждой сборки.
 DEVELOPMENT_TEAM = XXXXXXXXXX
 CODE_SIGN_IDENTITY = Apple Development
+
+// Head tracking в AVAudioEngine и персональный HRTF (нужен профиль с этими entitlement'ами).
+// Без профиля оставь закомментированным: RoomMix использует CMHeadphoneMotionManager.
+// CODE_SIGN_ENTITLEMENTS = RoomMix/App/RoomMix+Spatial.entitlements

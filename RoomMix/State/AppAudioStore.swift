@@ -3,6 +3,14 @@ import CoreAudio
 import Observation
 import os
 
+/// Привязка звуковой сцены комнаты при повороте головы.
+enum SceneAnchor: Sendable {
+    /// Источники остаются у экрана: поворот головы компенсируется.
+    case screen
+    /// Сцена поворачивается вместе с головой (как обычные наушники).
+    case head
+}
+
 /// Состояние микшера для UI: звучащие приложения и их каналы (громкость, mute, уровень).
 ///
 /// Жизнь канала привязана к процессам, а не к "играет сейчас": tap создаётся при первом
@@ -27,6 +35,16 @@ final class AppAudioStore {
         }
     }
 
+    /// Привязка сцены. "К экрану" работает, только пока есть данные о голове.
+    var sceneAnchor: SceneAnchor = .screen {
+        didSet { if sceneAnchor != oldValue { applyHeadTracking() } }
+    }
+    /// Датчики головы (AirPods / Beats). Работает, пока выход - наушники и в комнате кто-то есть.
+    let headTracker = HeadTracker()
+    #if DEBUG
+    private(set) var headDebug: HeadTracker.DebugInfo?
+    #endif
+
     /// Звучащие источники, которые пользователь поместил в комнату.
     var roomSources: [AudioSource] { sources.filter { channels[$0.id]?.prefersRoom == true } }
 
@@ -42,6 +60,8 @@ final class AppAudioStore {
     @ObservationIgnored private var outputUID: String?
     @ObservationIgnored private var meterTimer: Timer?
     @ObservationIgnored private var lastMeterTick: TimeInterval = 0
+    /// Поворот головы компенсируется нашей ориентацией слушателя (нет entitlement'а head-pose).
+    @ObservationIgnored private var compensatesManually = false
 
     private static let log = Logger(subsystem: "com.local.roommix", category: "AppAudioStore")
     private static let meterInterval: TimeInterval = 1.0 / 30
@@ -50,6 +70,10 @@ final class AppAudioStore {
         let engine = SpatialEngine()
         self.engine = engine
         smoother = PositionSmoother { id, position in engine.setPosition(id: id, position) }
+        headTracker.onOrientation = { [weak self] head in
+            guard let self, compensatesManually else { return }
+            engine.setListenerOrientation(HeadPose.listenerOrientation(head))
+        }
     }
 
     func start() {
@@ -59,7 +83,12 @@ final class AppAudioStore {
             guard let self else { return }
             for channel in channels.values { channel.readerBlockSizeChanged(frames) }
         }
+        let bypass = Bundle.main.object(forInfoDictionaryKey: "AVGameBypassSystemSpatialAudio")
+        Self.log.notice(
+            "head-pose \(SpatialEntitlements.headPose), profile \(SpatialEntitlements.personalizedHRTF), bypass key \(String(describing: bypass), privacy: .public)"
+        )
         applyOutputDevice()
+        applyHeadTracking()
         outputMonitor.onChange = { [weak self] in self?.outputDeviceChanged() }
         outputMonitor.onKindChange = { [weak self] kind in self?.outputKindChanged(kind) }
         monitor.onChange = { [weak self] processes in self?.update(processes) }
@@ -84,6 +113,7 @@ final class AppAudioStore {
         setMetering(false)
         monitor.stop()
         monitor.onChange = nil
+        headTracker.stop()
         outputMonitor.stop()
         outputMonitor.onChange = nil
         for channel in channels.values { channel.disconnect() }
@@ -102,6 +132,7 @@ final class AppAudioStore {
             channel.position = RoomGeometry.initialPosition(index: placed)
         }
         channel.prefersRoom = inRoom
+        refreshHeadTracker()
     }
 
     /// Пресет "Фон": источник уходит за критическое расстояние, назад-вбок (SPEC §2.3),
@@ -158,6 +189,7 @@ final class AppAudioStore {
             channels[source.id] = channel
         }
         if grouped != sources { sources = grouped }
+        refreshHeadTracker()
         syncTaps(alive: Set(processes.map(\.objectID)), playing: grouped)
     }
 
@@ -203,6 +235,24 @@ final class AppAudioStore {
         let headphones = kind == .headphones
         if headphones != isHeadphones { isHeadphones = headphones }
         for channel in channels.values { channel.roomAvailable = headphones }
+        refreshHeadTracker()
+        applyHeadTracking()
+    }
+
+    /// Датчики нужны, только когда комната звучит в наушниках: иначе удерживать нечего
+    /// (и незачем спрашивать доступ к движению).
+    private func refreshHeadTracker() {
+        let needed = isRunning && isHeadphones && channels.values.contains(where: \.prefersRoom)
+        if needed { headTracker.start() } else { headTracker.stop() }
+    }
+
+    /// "К экрану": с entitlement'ом поворот делает сам AVAudioEngine, без него - мы по `HeadTracker`.
+    /// "К голове" или колонки: слушатель смотрит строго вперёд.
+    private func applyHeadTracking() {
+        let compensate = sceneAnchor == .screen && isHeadphones
+        engine.setSystemHeadTracking(compensate && SpatialEntitlements.headPose)
+        compensatesManually = compensate && !SpatialEntitlements.headPose
+        engine.setListenerOrientation(HeadPose.listenerOrientation(compensatesManually ? headTracker.pose : .zero))
     }
 
     private func tickMeters() {
@@ -217,6 +267,8 @@ final class AppAudioStore {
             for source in sources { channels[source.id]?.tickDebug() }
             let info = engine.debugInfo
             if info != engineInfo { engineInfo = info }
+            let head = headTracker.takeDebugInfo()
+            if head != headDebug { headDebug = head }
         }
         #endif
     }
