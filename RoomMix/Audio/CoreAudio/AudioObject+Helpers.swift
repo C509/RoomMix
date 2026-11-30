@@ -215,6 +215,26 @@ extension AudioObject {
         return uid
     }
 
+    func hasProperty(
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+    ) -> Bool {
+        var address = AudioObjectPropertyAddress(selector, scope: scope, element: element)
+        return AudioObjectHasProperty(id, &address)
+    }
+
+    /// `kAudioDeviceTransportType*` (Bluetooth, USB, built-in, ...).
+    func transportType() throws -> UInt32 {
+        try read(kAudioDevicePropertyTransportType, as: UInt32.self)
+    }
+
+    /// Текущий источник данных выхода (`'hdpn'`, `'ispk'`, ...). `nil`, если у устройства его нет.
+    func outputDataSource() throws -> UInt32? {
+        guard hasProperty(kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput) else { return nil }
+        return try read(kAudioDevicePropertyDataSource, as: UInt32.self, scope: kAudioObjectPropertyScopeOutput)
+    }
+
     func nominalSampleRate() throws -> Float64 {
         try read(kAudioDevicePropertyNominalSampleRate, as: Float64.self)
     }

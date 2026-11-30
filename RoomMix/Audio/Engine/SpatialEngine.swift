@@ -2,7 +2,19 @@ import AVFAudio
 import CoreAudio
 import os
 
-/// Один `AVAudioEngine` на приложение: на каждый источник `AVAudioSourceNode` -> `AVAudioMixerNode` -> `mainMixerNode`.
+/// Режим источника: обычное стерео или точка в виртуальной комнате.
+enum SourceMode: Sendable {
+    case mixer
+    case room
+}
+
+/// Один `AVAudioEngine` на приложение. На каждый источник `AVAudioSourceNode` и две ветки:
+/// - `mixer`: `-> AVAudioMixerNode -> mainMixerNode` (стерео как есть);
+/// - `room`: `-> AVAudioUnitEQ (LPF) -> AVAudioMixerNode [моно] -> AVAudioEnvironmentNode -> mainMixerNode`.
+///   Даунмикс в моно делает mixer-нода (соединение с Environment объявлено моно): Environment
+///   пространственно обрабатывает только моно-входы. 3D-свойства (`AVAudioMixing`) живут на этой же ноде.
+///
+/// Переключение ветки - мгновенное переподключение; щелчок убирает вызывающий (gain -> 0 на время).
 ///
 /// Выход движка явно привязан к тому же устройству, что и main sub-device aggregate'ов:
 /// писатель и читатель колец идут от одного клока, ресемплинг не нужен.
@@ -19,12 +31,24 @@ final class SpatialEngine {
     }
 
     private struct Source {
-        let stream: SourceStream
+        /// Держит память кольца, пока нода в графе; `nil` - только в тестах.
+        let stream: SourceStream?
         let node: AVAudioSourceNode
+        let format: AVAudioFormat
         let mixer: AVAudioMixerNode
+        let lowPass: AVAudioUnitEQ
+        let point: AVAudioMixerNode
+        var mode: SourceMode
+        /// Вход Environment, занятый `point`, пока источник в комнате.
+        var environmentBus: AVAudioNodeBus?
     }
 
+    /// Частота среза LPF на этапе 4: почти прозрачно. Зависимость от расстояния - этап 5 (`AcousticsModel`).
+    nonisolated static let lowPassCutoff: Float = 18_000
+
     private let engine = AVAudioEngine()
+    /// Создаётся при первом источнике в комнате и дальше живёт с движком.
+    private var environment: AVAudioEnvironmentNode?
     private var sources: [String: Source] = [:]
     private var device: AudioObject?
     private var configObserver: (any NSObjectProtocol)?
@@ -40,6 +64,16 @@ final class SpatialEngine {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.configurationChanged() }
         }
+    }
+
+    /// Только для тестов: движок без устройства, рендер вызывается вручную (`renderOffline`).
+    convenience init(offlineFormat: AVAudioFormat, maximumFrameCount: AVAudioFrameCount = 512) throws {
+        self.init()
+        try engine.enableManualRenderingMode(.offline, format: offlineFormat, maximumFrameCount: maximumFrameCount)
+    }
+
+    func renderOffline(_ frames: AVAudioFrameCount, to buffer: AVAudioPCMBuffer) throws -> AVAudioEngineManualRenderingStatus {
+        try engine.renderOffline(frames, to: buffer)
     }
 
     /// Размер блока, которым движок читает кольца (IO-буфер выхода в нашем процессе).
@@ -74,19 +108,33 @@ final class SpatialEngine {
     }
 
     /// Подключить источник. Нода начинает читать кольцо сразу; до накопления запаса отдаёт тишину.
-    func attach(id: String, stream: SourceStream) throws {
+    func attach(id: String, stream: SourceStream, mode: SourceMode, position: RoomPosition) throws {
         detach(id: id)
         guard let format = SourceNodeFactory.format(sampleRate: stream.sampleRate) else {
             throw EngineError.unsupportedFormat(stream.sampleRate)
         }
         let node = SourceNodeFactory.makeNode(for: stream, format: format)
+        try attach(id: id, node: node, format: format, stream: stream, mode: mode, position: position)
+    }
+
+    /// Общая часть подключения; отдельно - чтобы тесты могли подать свою source-ноду без кольца.
+    func attach(
+        id: String, node: AVAudioSourceNode, format: AVAudioFormat, stream: SourceStream?,
+        mode: SourceMode, position: RoomPosition
+    ) throws {
+        detach(id: id)
         let mixer = AVAudioMixerNode()
-        engine.attach(node)
-        engine.attach(mixer)
-        sources[id] = Source(stream: stream, node: node, mixer: mixer)
+        let lowPass = Self.makeLowPass()
+        let point = AVAudioMixerNode()
+        for item in [node, mixer, lowPass, point] as [AVAudioNode] { engine.attach(item) }
+        sources[id] = Source(
+            stream: stream, node: node, format: format, mixer: mixer, lowPass: lowPass, point: point,
+            mode: .mixer, environmentBus: nil
+        )
         do {
-            try engine.connectNode(node, to: mixer, format: format)
             try engine.connectNode(mixer, to: engine.mainMixerNode, format: format)
+            setPosition(id: id, position)
+            try connectBranch(id: id, mode: mode)
             try startIfNeeded()
         } catch {
             detach(id: id)
@@ -94,12 +142,22 @@ final class SpatialEngine {
         }
     }
 
+    /// Переключить ветку источника. Без защиты от щелчка - вызывающий глушит источник на время.
+    func setMode(id: String, _ mode: SourceMode) throws {
+        guard let source = sources[id], source.mode != mode else { return }
+        try connectBranch(id: id, mode: mode)
+    }
+
+    /// Положение источника в комнате (метры, AVAudio3D). Сглаживание - на стороне вызывающего.
+    func setPosition(id: String, _ position: RoomPosition) {
+        sources[id]?.point.position = AVAudio3DPoint(x: position.x, y: position.y, z: position.z)
+    }
+
     /// Отсоединить источник. После возврата render-блок ноды больше не вызывается,
     /// но память `SourceStream` владелец всё равно отпускает с задержкой (страховка).
     func detach(id: String) {
         guard let source = sources.removeValue(forKey: id) else { return }
-        engine.detach(source.node)
-        engine.detach(source.mixer)
+        for item in [source.node, source.mixer, source.lowPass, source.point] as [AVAudioNode] { engine.detach(item) }
         if sources.isEmpty, engine.isRunning { engine.stop() }
     }
 
@@ -109,6 +167,74 @@ final class SpatialEngine {
     }
 
     // MARK: - Private
+
+    private static func makeLowPass() -> AVAudioUnitEQ {
+        let eq = AVAudioUnitEQ(numberOfBands: 1)
+        let band = eq.bands[0]
+        band.filterType = .lowPass
+        band.frequency = lowPassCutoff
+        band.bypass = false
+        return eq
+    }
+
+    /// Нода источника -> нужная ветка. Ветка комнаты занимает вход Environment, только пока активна.
+    private func connectBranch(id: String, mode: SourceMode) throws {
+        guard var source = sources[id] else { return }
+        engine.disconnectNodeOutput(source.node)
+        switch mode {
+        case .mixer:
+            if source.environmentBus != nil {
+                engine.disconnectNodeOutput(source.point)
+                source.environmentBus = nil
+            }
+            try engine.connectNode(source.node, to: source.mixer, format: source.format)
+        case .room:
+            // Порядок важен: Environment на работающем движке не опрашивает вход, если к нему
+            // подключили ещё "пустую" ветку. Сначала собираем источник -> EQ -> point, и только
+            // потом point -> Environment (проверено offline-рендером: иначе ветка молчит навсегда).
+            try engine.connectNode(source.lowPass, to: source.point, format: source.format)
+            try engine.connectNode(source.node, to: source.lowPass, format: source.format)
+            if source.environmentBus == nil {
+                guard let mono = AVAudioFormat(standardFormatWithSampleRate: source.format.sampleRate, channels: 1) else {
+                    throw EngineError.unsupportedFormat(source.format.sampleRate)
+                }
+                let environment = try environmentNode(format: source.format)
+                let bus = environment.nextAvailableInputBus
+                try engine.connectNode(source.point, to: environment, fromBus: 0, toBus: bus, format: mono)
+                source.point.renderingAlgorithm = .HRTFHQ
+                source.point.sourceMode = .pointSource
+                source.environmentBus = bus
+            }
+        }
+        source.mode = mode
+        sources[id] = source
+    }
+
+    /// Environment работает на частоте источников: с `format: nil` он выбрал бы 44,1 кГц
+    /// и звук лишний раз ресемплировался бы туда и обратно.
+    private func environmentNode(format: AVAudioFormat) throws -> AVAudioEnvironmentNode {
+        if let environment {
+            let current = environment.outputFormat(forBus: 0).sampleRate
+            // Частота сменилась (новое устройство) - переподключаем, только пока в комнате никого нет.
+            if current != format.sampleRate, !sources.values.contains(where: { $0.environmentBus != nil }) {
+                try engine.connectNode(environment, to: engine.mainMixerNode, format: format)
+            }
+            return environment
+        }
+        let node = AVAudioEnvironmentNode()
+        node.outputType = .headphones
+        node.listenerPosition = AVAudio3DPoint(x: 0, y: 0, z: 0)
+        // Закон обратных расстояний: −6 дБ на удвоение от 1 м, дальше 15 м не затухает (SPEC §2.3).
+        let attenuation = node.distanceAttenuationParameters
+        attenuation.distanceAttenuationModel = .inverse
+        attenuation.referenceDistance = 1
+        attenuation.maximumDistance = 15
+        attenuation.rolloffFactor = 1
+        engine.attach(node)
+        try engine.connectNode(node, to: engine.mainMixerNode, format: format)
+        environment = node
+        return node
+    }
 
     private func startIfNeeded() throws {
         guard !engine.isRunning else { return }

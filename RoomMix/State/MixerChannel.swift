@@ -10,17 +10,33 @@ final class MixerChannel: Identifiable {
     static let maxVolume: Float = 1.5
     /// Сколько держать память кольца после отключения - страховка от последнего render-цикла.
     static let streamReleaseDelay: Duration = .milliseconds(500)
+    /// Пауза на переключение ветки: gain-ramp рендера (~12 мс до 95 %) успевает дойти до нуля.
+    static let modeSwitchMute: Duration = .milliseconds(30)
 
     /// Bundle ID приложения.
     let id: String
     var volume: Float = 1 { didSet { applyGain() } }
     var isMuted = false { didSet { applyGain() } }
+    /// Выбор пользователя. Реально в комнате источник, только пока выход - наушники (`isRoomActive`).
+    var prefersRoom = false { didSet { if prefersRoom != oldValue { applyMode() } } }
+    /// Позиция в комнате (метры, AVAudio3D). `nil` - ещё не размещался; ставит `AppAudioStore`.
+    var position: RoomPosition? { didSet { if let position, position != oldValue { smoother.move(id: id, to: position) } } }
+    /// Наушники ли сейчас на выходе. Пишет `AppAudioStore`.
+    var roomAvailable = false { didSet { if roomAvailable != oldValue { applyMode() } } }
+
+    var isRoomActive: Bool { prefersRoom && roomAvailable }
     /// 0...1 для индикатора.
     private(set) var level: Float = 0
     /// Задержка и состояние кольца для Debug-меню; `nil`, пока канал не подключён.
     private(set) var debugStats: SourceStream.Stats?
 
     @ObservationIgnored private let engine: SpatialEngine
+    @ObservationIgnored private let smoother: PositionSmoother
+    /// Режим, в котором ветка сейчас подключена в движке.
+    @ObservationIgnored private var engineMode: SourceMode = .mixer
+    /// Пока идёт переключение ветки, gain держится в нуле.
+    @ObservationIgnored private var isSwitchingMode = false
+    @ObservationIgnored private var modeSwitchTask: Task<Void, Never>?
     @ObservationIgnored private var tap: ProcessTapSource?
     @ObservationIgnored private var device: TapAggregateDevice?
     @ObservationIgnored private var levelDB = LevelMeter.floorDB
@@ -29,15 +45,18 @@ final class MixerChannel: Identifiable {
 
     private static let log = Logger(subsystem: "com.local.roommix", category: "MixerChannel")
 
-    init(id: String, engine: SpatialEngine) {
+    init(id: String, engine: SpatialEngine, smoother: PositionSmoother) {
         self.id = id
         self.engine = engine
+        self.smoother = smoother
     }
 
     var isAttached: Bool { device != nil }
     var tappedProcesses: Set<AudioObjectID> { Set(tap?.processes ?? []) }
 
-    private var effectiveGain: Float { isMuted ? 0 : min(Self.maxVolume, max(0, volume)) }
+    private var effectiveGain: Float { isMuted || isSwitchingMode ? 0 : min(Self.maxVolume, max(0, volume)) }
+    private var wantedMode: SourceMode { isRoomActive ? .room : .mixer }
+    private var currentPosition: RoomPosition { position ?? .front }
 
     /// Подключить или обновить tap под указанный набор процессов.
     func connect(processes: Set<AudioObjectID>, name: String, outputUID: String) {
@@ -64,7 +83,9 @@ final class MixerChannel: Identifiable {
                 throw error
             }
             do {
-                try engine.attach(id: id, stream: device.stream)
+                smoother.jump(id: id, to: currentPosition)
+                try engine.attach(id: id, stream: device.stream, mode: wantedMode, position: currentPosition)
+                engineMode = wantedMode
             } catch {
                 // Без движка приложение было бы немым (tap глушит оригинал) - снимаем tap, звук идёт напрямую.
                 device.destroy()
@@ -83,6 +104,9 @@ final class MixerChannel: Identifiable {
 
     /// Нода движка -> aggregate (он ссылается на tap) -> tap. После этого звук приложения снова идёт напрямую.
     func disconnect() {
+        modeSwitchTask?.cancel()
+        modeSwitchTask = nil
+        isSwitchingMode = false
         engine.detach(id: id)
         if let device {
             device.destroy()
@@ -130,6 +154,29 @@ final class MixerChannel: Identifiable {
 
     private func applyGain() {
         device?.stream.setGain(effectiveGain)
+    }
+
+    /// Смена ветки без щелчка: gain -> 0, ждём ramp, переподключаем, gain обратно.
+    /// Повторные переключения во время паузы просто меняют цель - побеждает последнее.
+    private func applyMode() {
+        guard device != nil, modeSwitchTask == nil, wantedMode != engineMode else { return }
+        isSwitchingMode = true
+        applyGain()
+        modeSwitchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.modeSwitchMute)
+            guard let self, !Task.isCancelled else { return }
+            let mode = wantedMode
+            do {
+                try engine.setMode(id: id, mode)
+                engineMode = mode
+                if mode == .room { smoother.jump(id: id, to: currentPosition) }
+            } catch {
+                Self.log.error("\(self.id, privacy: .public) mode: \(String(describing: error), privacy: .public)")
+            }
+            modeSwitchTask = nil
+            isSwitchingMode = false
+            applyGain()
+        }
     }
 
     /// Отпустить память кольца не сразу: IOProc уже уничтожен, нода отсоединена, но держим запас.

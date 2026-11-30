@@ -16,11 +16,17 @@ final class AppAudioStore {
     private(set) var channels: [String: MixerChannel] = [:]
     /// Параметры выхода движка для Debug-меню.
     private(set) var engineInfo: SpatialEngine.DebugInfo?
+    /// Выход - наушники: только тогда доступен режим "Комната".
+    private(set) var isHeadphones = false
+
+    /// Звучащие источники, которые пользователь поместил в комнату.
+    var roomSources: [AudioSource] { sources.filter { channels[$0.id]?.prefersRoom == true } }
 
     @ObservationIgnored private let monitor = ProcessMonitor()
     @ObservationIgnored private let outputMonitor = OutputDeviceMonitor()
     @ObservationIgnored private let resolver = ProcessInfoResolver()
-    @ObservationIgnored private let engine = SpatialEngine()
+    @ObservationIgnored private let engine: SpatialEngine
+    @ObservationIgnored private let smoother: PositionSmoother
     @ObservationIgnored private var debugElapsed: Float = 0
     @ObservationIgnored private var terminateObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var isRunning = false
@@ -32,6 +38,12 @@ final class AppAudioStore {
     private static let log = Logger(subsystem: "com.local.roommix", category: "AppAudioStore")
     private static let meterInterval: TimeInterval = 1.0 / 30
 
+    init() {
+        let engine = SpatialEngine()
+        self.engine = engine
+        smoother = PositionSmoother { id, position in engine.setPosition(id: id, position) }
+    }
+
     func start() {
         guard !isRunning else { return }
         isRunning = true
@@ -41,9 +53,11 @@ final class AppAudioStore {
         }
         applyOutputDevice()
         outputMonitor.onChange = { [weak self] in self?.outputDeviceChanged() }
+        outputMonitor.onKindChange = { [weak self] kind in self?.outputKindChanged(kind) }
         monitor.onChange = { [weak self] processes in self?.update(processes) }
         do {
             try outputMonitor.start()
+            outputKindChanged(outputMonitor.kind)
             try monitor.start()
         } catch {
             Self.log.error("start: \(String(describing: error), privacy: .public)")
@@ -72,6 +86,16 @@ final class AppAudioStore {
 
     func channel(for source: AudioSource) -> MixerChannel? { channels[source.id] }
 
+    /// Переключить источник Микшер / Комната. При первом входе в комнату источник ставится
+    /// на свободный азимут, дальше помнит своё место.
+    func setRoom(_ inRoom: Bool, for channel: MixerChannel) {
+        if inRoom, channel.position == nil {
+            let placed = channels.values.filter { $0.position != nil }.count
+            channel.position = RoomGeometry.initialPosition(index: placed)
+        }
+        channel.prefersRoom = inRoom
+    }
+
     /// Индикаторы обновляются только пока поповер на экране.
     func setMetering(_ active: Bool) {
         meterTimer?.invalidate()
@@ -95,7 +119,9 @@ final class AppAudioStore {
 
         // Каналы создаём до публикации sources, чтобы строка UI сразу нашла свой канал.
         for source in grouped where channels[source.id] == nil {
-            channels[source.id] = MixerChannel(id: source.id, engine: engine)
+            let channel = MixerChannel(id: source.id, engine: engine, smoother: smoother)
+            channel.roomAvailable = isHeadphones
+            channels[source.id] = channel
         }
         if grouped != sources { sources = grouped }
         syncTaps(alive: Set(processes.map(\.objectID)), playing: grouped)
@@ -136,6 +162,13 @@ final class AppAudioStore {
         }
         for channel in channels.values { channel.clearFailure() }
         monitor.refresh()
+    }
+
+    /// Наушники отключены - источники комнаты уходят в стерео; подключены - возвращаются.
+    private func outputKindChanged(_ kind: OutputKind) {
+        let headphones = kind == .headphones
+        if headphones != isHeadphones { isHeadphones = headphones }
+        for channel in channels.values { channel.roomAvailable = headphones }
     }
 
     private func tickMeters() {

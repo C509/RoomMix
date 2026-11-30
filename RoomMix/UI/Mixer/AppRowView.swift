@@ -5,6 +5,8 @@ import SwiftUI
 struct AppRowView: View {
     let source: AudioSource
     @Bindable var channel: MixerChannel
+    let isHeadphones: Bool
+    let setRoom: (Bool) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -36,10 +38,38 @@ struct AppRowView: View {
                     Slider(value: $channel.volume, in: 0...MixerChannel.maxVolume)
                         .controlSize(.small)
                         .accessibilityLabel("Громкость \(source.name)")
+
+                    RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones) { setRoom(!channel.prefersRoom) }
                 }
                 LevelMeterView(level: channel.level, isMuted: channel.isMuted)
             }
         }
+    }
+}
+
+/// Переключатель Микшер / Комната. Без наушников неактивен, выбор пользователя при этом сохраняется.
+private struct RoomToggle: View {
+    let isOn: Bool
+    let isAvailable: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "circle.dotted.circle")
+                .symbolVariant(isOn && isAvailable ? .fill : .none)
+                .foregroundStyle(isOn && isAvailable ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .frame(width: 18)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!isAvailable)
+        .help(helpText)
+        .accessibilityLabel("Комната")
+        .accessibilityValue(isOn ? "включена" : "выключена")
+    }
+
+    private var helpText: String {
+        guard isAvailable else { return "Комната доступна только в наушниках" }
+        return isOn ? "В комнате · нажмите, чтобы вернуть в микшер" : "Поместить в комнату"
     }
 }
 
