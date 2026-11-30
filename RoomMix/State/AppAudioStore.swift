@@ -18,6 +18,14 @@ final class AppAudioStore {
     private(set) var engineInfo: SpatialEngine.DebugInfo?
     /// Выход - наушники: только тогда доступен режим "Комната".
     private(set) var isHeadphones = false
+    /// Помещение комнаты: reverb и критическое расстояние (от него зависит место "Фона").
+    var roomPreset: RoomPreset = .default {
+        didSet {
+            guard roomPreset != oldValue else { return }
+            engine.setRoomPreset(roomPreset)
+            replaceBackgroundSources()
+        }
+    }
 
     /// Звучащие источники, которые пользователь поместил в комнату.
     var roomSources: [AudioSource] { sources.filter { channels[$0.id]?.prefersRoom == true } }
@@ -96,6 +104,16 @@ final class AppAudioStore {
         channel.prefersRoom = inRoom
     }
 
+    /// Пресет "Фон": источник уходит за критическое расстояние, назад-вбок (SPEC §2.3),
+    /// включается компрессор. Выключение оставляет источник на месте - его можно перетащить.
+    func setBackground(_ isBackground: Bool, for channel: MixerChannel) {
+        if isBackground {
+            let others = channels.values.filter { $0 !== channel && $0.isBackground }.count
+            channel.position = backgroundPosition(index: others)
+        }
+        channel.isBackground = isBackground
+    }
+
     /// Индикаторы обновляются только пока поповер на экране.
     func setMetering(_ active: Bool) {
         meterTimer?.invalidate()
@@ -110,6 +128,22 @@ final class AppAudioStore {
     }
 
     // MARK: - Private
+
+    private func backgroundPosition(index: Int) -> RoomPosition {
+        let distance = AcousticsModel.backgroundDistance(
+            criticalDistance: roomPreset.criticalDistance, limit: RoomGeometry.maxDistance
+        )
+        let p = AcousticsModel.position(distance: distance, azimuthDegrees: AcousticsModel.backgroundAzimuth(index: index))
+        return RoomPosition(x: p.x, y: p.y, z: p.z)
+    }
+
+    /// Критическое расстояние сменилось - фоновые источники переезжают (по порядку ID, стабильно).
+    private func replaceBackgroundSources() {
+        let background = channels.values.filter(\.isBackground).sorted { $0.id < $1.id }
+        for (index, channel) in background.enumerated() {
+            channel.position = backgroundPosition(index: index)
+        }
+    }
 
     private func update(_ processes: [AudioProcess]) {
         resolver.prune(keeping: Set(processes.map(\.pid)))

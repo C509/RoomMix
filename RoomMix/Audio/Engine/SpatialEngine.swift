@@ -10,7 +10,9 @@ enum SourceMode: Sendable {
 
 /// Один `AVAudioEngine` на приложение. На каждый источник `AVAudioSourceNode` и две ветки:
 /// - `mixer`: `-> AVAudioMixerNode -> mainMixerNode` (стерео как есть);
-/// - `room`: `-> AVAudioUnitEQ (LPF) -> AVAudioMixerNode [моно] -> AVAudioEnvironmentNode -> mainMixerNode`.
+/// - `room`: `-> AVAudioUnitEQ (LPF) -> Dynamics Processor -> AVAudioMixerNode [моно] -> AVAudioEnvironmentNode -> mainMixerNode`.
+///   Частота LPF и `reverbBlend` следуют за расстоянием (`AcousticsModel`), компрессор включён
+///   только у "Фона" (иначе `bypass`) - ноды не переподключаются на работающем движке.
 ///   Даунмикс в моно делает mixer-нода (соединение с Environment объявлено моно): Environment
 ///   пространственно обрабатывает только моно-входы. 3D-свойства (`AVAudioMixing`) живут на этой же ноде.
 ///
@@ -37,19 +39,21 @@ final class SpatialEngine {
         let format: AVAudioFormat
         let mixer: AVAudioMixerNode
         let lowPass: AVAudioUnitEQ
+        let compressor: AVAudioUnitEffect
         let point: AVAudioMixerNode
         var mode: SourceMode
+        /// Расстояние до слушателя (3D), м - для LPF и reverbBlend.
+        var distance: Float = RoomGeometry.defaultDistance
+        var barrier: AcousticsModel.Barrier = .none
         /// Вход Environment, занятый `point`, пока источник в комнате.
         var environmentBus: AVAudioNodeBus?
     }
-
-    /// Частота среза LPF на этапе 4: почти прозрачно. Зависимость от расстояния - этап 5 (`AcousticsModel`).
-    nonisolated static let lowPassCutoff: Float = 18_000
 
     private let engine = AVAudioEngine()
     /// Создаётся при первом источнике в комнате и дальше живёт с движком.
     private var environment: AVAudioEnvironmentNode?
     private var sources: [String: Source] = [:]
+    private(set) var roomPreset: RoomPreset = .default
     private var device: AudioObject?
     private var configObserver: (any NSObjectProtocol)?
 
@@ -125,11 +129,12 @@ final class SpatialEngine {
         detach(id: id)
         let mixer = AVAudioMixerNode()
         let lowPass = Self.makeLowPass()
+        let compressor = try Self.makeCompressor()
         let point = AVAudioMixerNode()
-        for item in [node, mixer, lowPass, point] as [AVAudioNode] { engine.attach(item) }
+        for item in [node, mixer, lowPass, compressor, point] as [AVAudioNode] { engine.attach(item) }
         sources[id] = Source(
-            stream: stream, node: node, format: format, mixer: mixer, lowPass: lowPass, point: point,
-            mode: .mixer, environmentBus: nil
+            stream: stream, node: node, format: format, mixer: mixer, lowPass: lowPass, compressor: compressor,
+            point: point, mode: .mixer, environmentBus: nil
         )
         do {
             try engine.connectNode(mixer, to: engine.mainMixerNode, format: format)
@@ -148,16 +153,46 @@ final class SpatialEngine {
         try connectBranch(id: id, mode: mode)
     }
 
-    /// Положение источника в комнате (метры, AVAudio3D). Сглаживание - на стороне вызывающего.
+    /// Положение источника в комнате (метры, AVAudio3D). Сглаживание - на стороне вызывающего:
+    /// LPF и reverbBlend считаются от той же сглаженной позиции и тоже меняются плавно.
     func setPosition(id: String, _ position: RoomPosition) {
-        sources[id]?.point.position = AVAudio3DPoint(x: position.x, y: position.y, z: position.z)
+        guard var source = sources[id] else { return }
+        source.point.position = AVAudio3DPoint(x: position.x, y: position.y, z: position.z)
+        source.distance = position.distance
+        sources[id] = source
+        applyDistance(source)
+    }
+
+    /// Пресет помещения: reverb Environment + пересчёт удалённости всех источников.
+    func setRoomPreset(_ preset: RoomPreset) {
+        guard preset != roomPreset else { return }
+        roomPreset = preset
+        if let environment { Self.configureReverb(environment, preset: preset) }
+        for source in sources.values { applyDistance(source) }
+    }
+
+    /// "Фон": мягкий компрессор на ветке комнаты. Щелчок от включения убирает вызывающий (gain -> 0).
+    func setBackground(id: String, _ isBackground: Bool) {
+        sources[id]?.compressor.bypass = !isBackground
+    }
+
+    /// Препятствие между источником и слушателем (obstruction / occlusion).
+    func setBarrier(id: String, _ barrier: AcousticsModel.Barrier) {
+        guard var source = sources[id] else { return }
+        source.barrier = barrier
+        sources[id] = source
+        let filtering = AcousticsModel.filtering(for: barrier)
+        source.point.obstruction = filtering.obstruction
+        source.point.occlusion = filtering.occlusion
     }
 
     /// Отсоединить источник. После возврата render-блок ноды больше не вызывается,
     /// но память `SourceStream` владелец всё равно отпускает с задержкой (страховка).
     func detach(id: String) {
         guard let source = sources.removeValue(forKey: id) else { return }
-        for item in [source.node, source.mixer, source.lowPass, source.point] as [AVAudioNode] { engine.detach(item) }
+        for item in [source.node, source.mixer, source.lowPass, source.compressor, source.point] as [AVAudioNode] {
+            engine.detach(item)
+        }
         if sources.isEmpty, engine.isRunning { engine.stop() }
     }
 
@@ -172,9 +207,57 @@ final class SpatialEngine {
         let eq = AVAudioUnitEQ(numberOfBands: 1)
         let band = eq.bands[0]
         band.filterType = .lowPass
-        band.frequency = lowPassCutoff
+        band.frequency = AcousticsModel.lowPassCutoff(distance: RoomGeometry.defaultDistance)
         band.bypass = false
         return eq
+    }
+
+    /// Dynamics Processor "Фона". Ratio у него нет: ~3:1 задаём через headroom (`AcousticsModel`).
+    private static func makeCompressor() throws -> AVAudioUnitEffect {
+        let description = AudioComponentDescription(
+            componentType: kAudioUnitType_Effect,
+            componentSubType: kAudioUnitSubType_DynamicsProcessor,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0
+        )
+        let unit = AVAudioUnitEffect(audioComponentDescription: description)
+        let threshold = AcousticsModel.backgroundCompressorThresholdDB
+        let values: [(AudioUnitParameterID, Float)] = [
+            (kDynamicsProcessorParam_Threshold, threshold),
+            (kDynamicsProcessorParam_HeadRoom, AcousticsModel.compressorHeadroom(
+                thresholdDB: threshold, ratio: AcousticsModel.backgroundCompressorRatio
+            )),
+            (kDynamicsProcessorParam_ExpansionRatio, 1), // экспандер выключен
+            (kDynamicsProcessorParam_AttackTime, AcousticsModel.backgroundCompressorAttack),
+            (kDynamicsProcessorParam_ReleaseTime, AcousticsModel.backgroundCompressorRelease),
+            (kDynamicsProcessorParam_OverallGain, 0),
+        ]
+        try unit.withAUAudioUnit { au throws(EngineError) in
+            for (address, value) in values {
+                guard let parameter = au.parameterTree?.parameter(withAddress: AUParameterAddress(address)) else {
+                    throw EngineError.missingParameter(address)
+                }
+                parameter.value = value
+            }
+        }
+        unit.bypass = true
+        return unit
+    }
+
+    private static func configureReverb(_ environment: AVAudioEnvironmentNode, preset: RoomPreset) {
+        let reverb = environment.reverbParameters
+        reverb.loadFactoryReverbPreset(preset.reverbPreset)
+        reverb.level = preset.reverbLevel
+        reverb.enable = true
+    }
+
+    /// LPF и reverbBlend по расстоянию и критическому расстоянию текущего помещения.
+    private func applyDistance(_ source: Source) {
+        source.lowPass.bands[0].frequency = AcousticsModel.lowPassCutoff(distance: source.distance)
+        source.point.reverbBlend = AcousticsModel.reverbBlend(
+            distance: source.distance, criticalDistance: roomPreset.criticalDistance
+        )
     }
 
     /// Нода источника -> нужная ветка. Ветка комнаты занимает вход Environment, только пока активна.
@@ -192,7 +275,8 @@ final class SpatialEngine {
             // Порядок важен: Environment на работающем движке не опрашивает вход, если к нему
             // подключили ещё "пустую" ветку. Сначала собираем источник -> EQ -> point, и только
             // потом point -> Environment (проверено offline-рендером: иначе ветка молчит навсегда).
-            try engine.connectNode(source.lowPass, to: source.point, format: source.format)
+            try engine.connectNode(source.compressor, to: source.point, format: source.format)
+            try engine.connectNode(source.lowPass, to: source.compressor, format: source.format)
             try engine.connectNode(source.node, to: source.lowPass, format: source.format)
             if source.environmentBus == nil {
                 guard let mono = AVAudioFormat(standardFormatWithSampleRate: source.format.sampleRate, channels: 1) else {
@@ -205,6 +289,9 @@ final class SpatialEngine {
                 source.point.sourceMode = .pointSource
                 source.environmentBus = bus
             }
+            // 3D-свойства применяются к соединению с Environment - выставляем после подключения.
+            applyDistance(source)
+            setBarrier(id: id, source.barrier)
         }
         source.mode = mode
         sources[id] = source
@@ -227,9 +314,10 @@ final class SpatialEngine {
         // Закон обратных расстояний: −6 дБ на удвоение от 1 м, дальше 15 м не затухает (SPEC §2.3).
         let attenuation = node.distanceAttenuationParameters
         attenuation.distanceAttenuationModel = .inverse
-        attenuation.referenceDistance = 1
-        attenuation.maximumDistance = 15
+        attenuation.referenceDistance = AcousticsModel.referenceDistance
+        attenuation.maximumDistance = AcousticsModel.maximumDistance
         attenuation.rolloffFactor = 1
+        Self.configureReverb(node, preset: roomPreset)
         engine.attach(node)
         try engine.connectNode(node, to: engine.mainMixerNode, format: format)
         environment = node
@@ -263,10 +351,12 @@ final class SpatialEngine {
 
     enum EngineError: Error, CustomStringConvertible {
         case unsupportedFormat(Double)
+        case missingParameter(AudioUnitParameterID)
 
         var description: String {
             switch self {
             case .unsupportedFormat(let rate): "unsupported source format @\(rate) Hz"
+            case .missingParameter(let id): "audio unit parameter \(id) not found"
             }
         }
     }

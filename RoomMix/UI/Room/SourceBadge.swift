@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Источник в комнате: круглая иконка приложения. Перетаскивание - положение, двойной клик - обратно в микшер.
+/// Источник в комнате: круглая иконка приложения. Перетаскивание - положение, двойной клик - обратно в микшер,
+/// контекстное меню - "Фон" и препятствие. Фоновый источник чуть прозрачнее.
 /// Высота видна масштабом и тенью (выше - крупнее, тень дальше) и подписью.
 struct SourceBadge: View {
     let source: AudioSource
@@ -9,6 +10,7 @@ struct SourceBadge: View {
     let outer: CGFloat
     let onHover: (Bool) -> Void
     let onReturnToMixer: () -> Void
+    let onBackground: (Bool) -> Void
 
     private static let size: CGFloat = 36
 
@@ -27,7 +29,7 @@ struct SourceBadge: View {
                 .background(.thinMaterial, in: .circle)
                 .shadow(color: .black.opacity(0.25), radius: 2 + 3 * max(0, lift), y: 1 + 4 * max(0, lift))
                 .scaleEffect(1 + 0.2 * lift)
-                .opacity(channel.isMuted ? 0.5 : 1)
+                .opacity(channel.isMuted ? 0.5 : (channel.isBackground ? 0.7 : 1))
             if position.y != 0 {
                 Text(heightLabel(position.y))
                     .font(.caption2)
@@ -38,6 +40,16 @@ struct SourceBadge: View {
         .position(x: center.x + offset.width, y: center.y + offset.height)
         .onHover(perform: onHover)
         .onTapGesture(count: 2, perform: onReturnToMixer)
+        .contextMenu {
+            Toggle("Фон", isOn: Binding(get: { channel.isBackground }, set: { onBackground($0) }))
+            Picker("Препятствие", selection: Binding(get: { channel.barrier }, set: { channel.barrier = $0 })) {
+                Text("Нет").tag(AcousticsModel.Barrier.none)
+                Text("Предмет").tag(AcousticsModel.Barrier.object)
+                Text("За стеной").tag(AcousticsModel.Barrier.wall)
+            }
+            Divider()
+            Button("Вернуть в микшер", action: onReturnToMixer)
+        }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .named(RoomCanvas.coordinateSpace))
                 .onChanged { value in

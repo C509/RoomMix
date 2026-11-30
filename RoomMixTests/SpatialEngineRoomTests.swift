@@ -83,6 +83,30 @@ struct SpatialEngineRoomTests {
         engine.stop()
     }
 
+    /// Компрессор "Фона", reverb и препятствие в цепочке не ломают опрос ветки комнаты.
+    @Test func backgroundBranchKeepsPulling() throws {
+        let engine = try SpatialEngine(offlineFormat: format)
+        let pulls = Pulls()
+        let behind = RoomPosition(x: 2, y: 0, z: 2.5)
+        try engine.attach(id: "a", node: makeTone(pulls), format: format, stream: nil, mode: .room, position: behind)
+        engine.setBackground(id: "a", true)
+        engine.setBarrier(id: "a", .object)
+        engine.setRoomPreset(.hall)
+        var before = pulls.value
+        let out = try render(engine, blocks: 20)
+        #expect(pulls.value > before)
+        #expect(max(out.left, out.right) > 0.001)
+
+        // Смена пресета и выключение "Фона" на ходу.
+        engine.setRoomPreset(.smallRoom)
+        engine.setBackground(id: "a", false)
+        engine.setBarrier(id: "a", .wall)
+        before = pulls.value
+        _ = try render(engine, blocks: 10)
+        #expect(pulls.value > before)
+        engine.stop()
+    }
+
     @Test func farSourceIsQuieter() throws {
         func level(at distance: Float) throws -> Float {
             let engine = try SpatialEngine(offlineFormat: format)

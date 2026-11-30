@@ -43,7 +43,8 @@ struct RoomCanvas: View {
                             onHover: { hovering in
                                 if hovering { hoveredID = source.id } else if hoveredID == source.id { hoveredID = nil }
                             },
-                            onReturnToMixer: { store.setRoom(false, for: channel) }
+                            onReturnToMixer: { store.setRoom(false, for: channel) },
+                            onBackground: { store.setBackground($0, for: channel) }
                         )
                     }
                 }
