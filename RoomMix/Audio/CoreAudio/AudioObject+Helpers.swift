@@ -151,3 +151,92 @@ final class PropertyListenerToken {
 
     deinit { invalidate() }
 }
+
+// MARK: - Записываемые свойства, устройства, IOProc
+
+extension AudioObject {
+    /// Записать CF/ObjC-объект (например, `CATapDescription` в `kAudioTapPropertyDescription`).
+    func writeObject(
+        _ selector: AudioObjectPropertySelector,
+        _ value: AnyObject,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+    ) throws {
+        var address = AudioObjectPropertyAddress(selector, scope: scope, element: element)
+        try withExtendedLifetime(value) {
+            var ref = Unmanaged.passUnretained(value)
+            let size = UInt32(MemoryLayout<Unmanaged<AnyObject>>.size)
+            try check(AudioObjectSetPropertyData(id, &address, 0, nil, size, &ref), selector, "writeObject")
+        }
+    }
+
+    /// Текущее устройство вывода по умолчанию.
+    static func defaultOutputDevice() throws -> AudioObject {
+        let id = try system.read(kAudioHardwarePropertyDefaultOutputDevice, as: AudioObjectID.self)
+        guard id != kAudioObjectUnknown else {
+            throw CoreAudioError(status: kAudioHardwareBadDeviceError,
+                                 selector: kAudioHardwarePropertyDefaultOutputDevice, context: "defaultOutputDevice")
+        }
+        return AudioObject(id)
+    }
+
+    func deviceUID() throws -> String {
+        guard let uid = try readString(kAudioDevicePropertyDeviceUID) else {
+            throw CoreAudioError(status: kAudioHardwareUnknownPropertyError,
+                                 selector: kAudioDevicePropertyDeviceUID, context: "deviceUID empty")
+        }
+        return uid
+    }
+
+    func nominalSampleRate() throws -> Float64 {
+        try read(kAudioDevicePropertyNominalSampleRate, as: Float64.self)
+    }
+
+    /// Регистрирует IO-блок. `queue == nil` - блок вызывается прямо на IO-потоке HAL.
+    func createIOProc(block: @escaping AudioDeviceIOBlock) throws -> AudioDeviceIOProcID {
+        var procID: AudioDeviceIOProcID?
+        try check(AudioDeviceCreateIOProcIDWithBlock(&procID, id, nil, block), 0, "createIOProc")
+        guard let procID else {
+            throw CoreAudioError(status: kAudioHardwareIllegalOperationError, selector: 0, context: "createIOProc nil")
+        }
+        return procID
+    }
+
+    func start(_ procID: AudioDeviceIOProcID) throws {
+        try check(AudioDeviceStart(id, procID), 0, "AudioDeviceStart")
+    }
+
+    func stop(_ procID: AudioDeviceIOProcID) throws {
+        try check(AudioDeviceStop(id, procID), 0, "AudioDeviceStop")
+    }
+
+    /// Дожидается завершения текущего вызова блока - после возврата RT-состояние можно освобождать.
+    func destroyIOProc(_ procID: AudioDeviceIOProcID) throws {
+        try check(AudioDeviceDestroyIOProcID(id, procID), 0, "AudioDeviceDestroyIOProcID")
+    }
+}
+
+// MARK: - Taps и aggregate-устройства
+
+enum AudioHardware {
+    static func createProcessTap(_ description: CATapDescription) throws -> AudioObject {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        try check(AudioHardwareCreateProcessTap(description, &id), 0, "AudioHardwareCreateProcessTap")
+        return AudioObject(id)
+    }
+
+    static func destroyProcessTap(_ tap: AudioObject) throws {
+        try check(AudioHardwareDestroyProcessTap(tap.id), 0, "AudioHardwareDestroyProcessTap")
+    }
+
+    static func createAggregateDevice(_ description: [String: Any]) throws -> AudioObject {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        try check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &id), 0,
+                  "AudioHardwareCreateAggregateDevice")
+        return AudioObject(id)
+    }
+
+    static func destroyAggregateDevice(_ device: AudioObject) throws {
+        try check(AudioHardwareDestroyAggregateDevice(device.id), 0, "AudioHardwareDestroyAggregateDevice")
+    }
+}
