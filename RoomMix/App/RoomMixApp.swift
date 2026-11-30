@@ -16,5 +16,11 @@ struct RoomMixApp: App {
             MixerPopoverView(store: store)
         }
         .menuBarExtraStyle(.window)
+
+        Window("Комната", id: RoomWindowView.windowID) {
+            RoomWindowView(store: store)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
     }
 }

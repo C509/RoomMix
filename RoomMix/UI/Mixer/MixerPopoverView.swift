@@ -3,6 +3,7 @@ import SwiftUI
 /// Содержимое поповера: звучащие приложения с громкостью, mute и уровнем.
 struct MixerPopoverView: View {
     let store: AppAudioStore
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -13,18 +14,29 @@ struct MixerPopoverView: View {
             } else {
                 ForEach(store.sources) { source in
                     if let channel = store.channel(for: source) {
-                        AppRowView(source: source, channel: channel)
+                        AppRowView(source: source, channel: channel, isHeadphones: store.isHeadphones) {
+                            store.setRoom($0, for: channel)
+                        }
                     }
                 }
             }
             Divider()
+            if !store.isHeadphones, store.sources.contains(where: { store.channel(for: $0)?.prefersRoom == true }) {
+                Label("Комната работает только в наушниках - источники играют в стерео", systemImage: "headphones")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack {
+                Button("Комната") {
+                    openWindow(id: RoomWindowView.windowID)
+                    NSApplication.shared.activate()
+                }
+                Spacer()
                 Button("Выйти") {
                     NSApplication.shared.terminate(nil)
                 }
                 .keyboardShortcut("q")
                 #if DEBUG
-                Spacer()
                 DebugMenu(store: store)
                 #endif
             }
