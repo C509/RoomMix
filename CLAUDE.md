@@ -37,7 +37,7 @@ Menu bar-приложение для macOS 27: громкость по прил�
 
 ## Статус
 - [x] 0 Каркас
-- [ ] 1 ProcessMonitor
+- [x] 1 ProcessMonitor
 - [ ] 2 MVP-микшер
 - [ ] 3 SpatialEngine
 - [ ] 4 Комната (UI + 3D)
