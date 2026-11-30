@@ -1,0 +1,52 @@
+name: RoomMix
+options:
+  deploymentTarget:
+    macOS: "27.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+targets:
+  RoomMix:
+    type: application
+    platform: macOS
+    sources:
+      - path: RoomMix
+        excludes:
+          - "App/Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.roommix
+        PRODUCT_NAME: RoomMix
+        MARKETING_VERSION: "0.0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: RoomMix/App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: RoomMix/App/RoomMix.entitlements
+        # Debug без hardened runtime, чтобы хостовые юнит-тесты грузились при ad-hoc подписи.
+        ENABLE_HARDENED_RUNTIME: NO
+      configs:
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+  RoomMixTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [RoomMixTests]
+    dependencies:
+      - target: RoomMix
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.roommix.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/RoomMix.app/Contents/MacOS/RoomMix
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  RoomMix:
+    build:
+      targets:
+        RoomMix: all
+        RoomMixTests: [test]
+    test:
+      config: Debug
+      targets: [RoomMixTests]
+    run:
+      config: Debug
