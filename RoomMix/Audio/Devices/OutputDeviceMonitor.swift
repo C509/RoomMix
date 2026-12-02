@@ -12,11 +12,20 @@ final class OutputDeviceMonitor {
     var onChange: (() -> Void)?
     /// Сменился тип выхода (в том числе вместе с устройством).
     var onKindChange: ((OutputKind) -> Void)?
+    /// У текущего устройства сменилась частота - aggregate'ы и движок надо пересоздать.
+    var onFormatChange: (() -> Void)?
+    /// Текущее устройство исчезло (`kAudioDevicePropertyDeviceIsAlive` = 0) - aggregate'ы на нём мертвы.
+    var onDeviceDied: (() -> Void)?
 
     private(set) var kind: OutputKind = .speakers
 
     private var token: PropertyListenerToken?
     private var dataSourceToken: PropertyListenerToken?
+    private var sampleRateToken: PropertyListenerToken?
+    private var aliveToken: PropertyListenerToken?
+    private var changedToken: PropertyListenerToken?
+    private var stoppedToken: PropertyListenerToken?
+    private var lastSampleRate: Float64?
     private var watchedDevice: AudioObject?
 
     private static let log = Logger(subsystem: "com.local.roommix", category: "OutputDeviceMonitor")
@@ -26,6 +35,7 @@ final class OutputDeviceMonitor {
         token = try AudioObject.system.addListener(kAudioHardwarePropertyDefaultOutputDevice, queue: .main) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                Self.log.notice("default output changed")
                 self.onChange?()
                 self.refreshKind()
             }
@@ -36,9 +46,7 @@ final class OutputDeviceMonitor {
     func stop() {
         token?.invalidate()
         token = nil
-        dataSourceToken?.invalidate()
-        dataSourceToken = nil
-        watchedDevice = nil
+        unwatchDevice()
     }
 
     /// Текущий выход: объект - для движка, UID - для main sub-device aggregate'а.
@@ -53,7 +61,7 @@ final class OutputDeviceMonitor {
         let newKind: OutputKind
         do {
             let device = try AudioObject.defaultOutputDevice()
-            watchDataSource(of: device)
+            watchDevice(device)
             newKind = OutputKind.classify(transport: try device.transportType(), dataSource: try device.outputDataSource())
         } catch {
             Self.log.error("output kind: \(String(describing: error), privacy: .public)")
@@ -64,20 +72,69 @@ final class OutputDeviceMonitor {
         onKindChange?(newKind)
     }
 
-    private func watchDataSource(of device: AudioObject) {
-        guard device != watchedDevice else { return }
-        dataSourceToken?.invalidate()
+    private func unwatchDevice() {
+        for token in [dataSourceToken, sampleRateToken, aliveToken, changedToken, stoppedToken] { token?.invalidate() }
         dataSourceToken = nil
+        sampleRateToken = nil
+        aliveToken = nil
+        changedToken = nil
+        stoppedToken = nil
+        watchedDevice = nil
+    }
+
+    /// Листенеры текущего устройства: data source (разъём 3.5 мм), частота, "жив ли".
+    private func watchDevice(_ device: AudioObject) {
+        guard device != watchedDevice else { return }
+        unwatchDevice()
         watchedDevice = device
-        guard device.hasProperty(kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput) else { return }
+        if device.hasProperty(kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput) {
+            dataSourceToken = listen(device, kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput) {
+                $0.refreshKind()
+            }
+        }
+        lastSampleRate = attempt("sample rate", log: Self.log) { try device.nominalSampleRate() }
+        sampleRateToken = listen(device, kAudioDevicePropertyNominalSampleRate) { monitor in
+            let rate = attempt("sample rate", log: Self.log) { try device.nominalSampleRate() }
+            guard rate != monitor.lastSampleRate else { return }
+            Self.log.notice("output sample rate \(monitor.lastSampleRate ?? 0) -> \(rate ?? 0)")
+            monitor.lastSampleRate = rate
+            monitor.onFormatChange?()
+        }
+        // Пока только в лог: Bluetooth-устройство перестраивается при переключениях системного Spatial Audio
+        // (раз в несколько секунд), и пересоздавать всё по каждому сигналу - прерывистый звук. Нужна статистика.
+        changedToken = listen(device, kAudioDevicePropertyDeviceHasChanged) { _ in
+            Self.log.notice("output device \(device.id) reports DeviceHasChanged")
+        }
+        // IO устройства остановлено системой - то же, что смерть устройства: aggregate'ы и движок заново.
+        stoppedToken = listen(device, kAudioDevicePropertyIOStoppedAbnormally) { monitor in
+            guard monitor.watchedDevice == device else { return }
+            Self.log.notice("output device \(device.id) IO stopped abnormally")
+            monitor.onFormatChange?()
+        }
+        aliveToken = listen(device, kAudioDevicePropertyDeviceIsAlive) { monitor in
+            guard monitor.watchedDevice == device,
+                  attempt("device alive", log: Self.log, { try device.isAlive() }) != true else { return }
+            Self.log.notice("output device \(device.id) died")
+            monitor.onDeviceDied?()
+        }
+    }
+
+    private func listen(
+        _ device: AudioObject,
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        handler: @escaping @MainActor (OutputDeviceMonitor) -> Void
+    ) -> PropertyListenerToken? {
         do {
-            dataSourceToken = try device.addListener(
-                kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput, queue: .main
-            ) { [weak self] in
-                MainActor.assumeIsolated { self?.refreshKind() }
+            return try device.addListener(selector, scope: scope, queue: .main) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    handler(self)
+                }
             }
         } catch {
-            Self.log.error("data source listener: \(String(describing: error), privacy: .public)")
+            Self.log.error("listener \(fourCC(selector), privacy: .public): \(String(describing: error), privacy: .public)")
+            return nil
         }
     }
 }

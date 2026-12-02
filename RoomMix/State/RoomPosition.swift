@@ -3,7 +3,7 @@ import Foundation
 
 /// Положение источника в комнате, метры. Система AVAudio3D: слушатель в начале координат,
 /// смотрит в −Z; +X - вправо, +Y - вверх.
-struct RoomPosition: Equatable, Sendable {
+struct RoomPosition: Equatable, Codable, Sendable {
     var x: Float
     var y: Float
     var z: Float

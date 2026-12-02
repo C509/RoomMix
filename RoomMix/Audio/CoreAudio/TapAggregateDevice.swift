@@ -15,10 +15,11 @@ final class TapAggregateDevice {
     private var isDestroyed = false
 
     /// - Parameter readerFrames: размер блока, которым движок читает кольцо (для расчёта запаса).
-    init(tap: ProcessTapSource, outputUID: String, gain: Float, readerFrames: Int) throws {
+    /// - Parameter bufferFrames: IO-буфер, тот же, что у выхода движка (`SpatialEngine.ioBufferFrames`).
+    init(tap: ProcessTapSource, outputUID: String, gain: Float, bufferFrames: UInt32, readerFrames: Int) throws {
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "RoomMix Tap",
-            kAudioAggregateDeviceUIDKey: "com.local.roommix.aggregate.\(UUID().uuidString)",
+            kAudioAggregateDeviceUIDKey: LeakAudit.aggregateUIDPrefix + UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: 1,
             kAudioAggregateDeviceIsStackedKey: 0,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
@@ -36,13 +37,15 @@ final class TapAggregateDevice {
         do {
             sampleRate = try device.nominalSampleRate()
             do {
-                try device.setBufferFrameSize(preferred: SpatialEngine.preferredBufferFrames)
+                try device.setBufferFrameSize(preferred: bufferFrames)
             } catch {
                 Self.log.error("buffer size: \(String(describing: error), privacy: .public)")
             }
             writerFrames = Int(try device.bufferFrameSize())
         } catch {
-            try? AudioHardware.destroyAggregateDevice(device)
+            do { try AudioHardware.destroyAggregateDevice(device) } catch let teardown {
+                Self.log.error("teardown: \(String(describing: teardown), privacy: .public)")
+            }
             throw error
         }
 
@@ -63,6 +66,13 @@ final class TapAggregateDevice {
                 AudioBufferAccess.zero(output)
             }
             self.procID = procID
+            // Выход aggregate'а (основной саб-девайс) нам не нужен: без этого HAL гоняет для него
+            // отдельный IO-контекст с тишиной, и он тоже ловил safety violation на Bluetooth.
+            do {
+                try device.disableOutputStreams(for: procID)
+            } catch {
+                Self.log.error("output stream usage: \(String(describing: error), privacy: .public)")
+            }
             try device.start(procID)
         } catch {
             destroy()

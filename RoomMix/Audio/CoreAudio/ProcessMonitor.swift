@@ -79,7 +79,9 @@ final class ProcessMonitor {
             guard let meta = metadata(for: object), meta.pid != ownPID else { continue }
 
             // Объект мог исчезнуть между чтением списка и свойства - тогда считаем "не играет".
-            let running = (try? object.read(kAudioProcessPropertyIsRunningOutput, as: UInt32.self)) ?? 0
+            let running = attempt("is running output", log: Self.log) {
+                try object.read(kAudioProcessPropertyIsRunningOutput, as: UInt32.self)
+            } ?? 0
             snapshot.append(AudioProcess(
                 objectID: id, pid: meta.pid, bundleID: meta.bundleID, isRunningOutput: running != 0
             ))
@@ -96,8 +98,10 @@ final class ProcessMonitor {
 
     private func metadata(for object: AudioObject) -> Metadata? {
         if let cached = metadata[object.id] { return cached }
-        guard let pid = try? object.read(kAudioProcessPropertyPID, as: pid_t.self) else { return nil }
-        let bundleID = try? object.readString(kAudioProcessPropertyBundleID)
+        guard let pid = attempt("process pid", log: Self.log, { try object.read(kAudioProcessPropertyPID, as: pid_t.self) })
+        else { return nil }
+        let bundleID = attempt("process bundle ID", log: Self.log) { try object.readString(kAudioProcessPropertyBundleID) }
+            .flatMap { $0 }
         let meta = Metadata(pid: pid, bundleID: bundleID)
         metadata[object.id] = meta
         return meta

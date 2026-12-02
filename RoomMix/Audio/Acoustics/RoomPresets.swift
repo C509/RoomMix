@@ -2,7 +2,7 @@ import AVFAudio
 
 /// Пресет помещения: объём и время реверберации (вход для `AcousticsModel`) + заводской reverb
 /// `AVAudioEnvironmentNode`, который ближе всего по звучанию.
-enum RoomPreset: String, CaseIterable, Identifiable, Sendable {
+enum RoomPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case smallRoom
     case livingRoom
     case cafe

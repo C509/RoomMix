@@ -23,6 +23,10 @@ struct RingBuffer: ~Copyable {
     let overflowFrames = Atomic<UInt64>(0)
     /// Кадры, недоданные читателю (заполнены тишиной).
     let underrunFrames = Atomic<UInt64>(0)
+    /// Все кадры, которые пришли писателю (в том числе отброшенные) - признак того, что IOProc жив.
+    let inputFrames = Atomic<UInt64>(0)
+    /// Кадры блоков, где был хоть один ненулевой сэмпл. Стоит при живом писателе - tap отдаёт цифровую тишину.
+    let audibleFrames = Atomic<UInt64>(0)
     /// Host time кадра с индексом 0 (`hostTime(блока) − индекс·тиков_на_кадр`); 0 - неизвестно.
     /// Одно слово вместо пары (индекс, время) - читатель не увидит "разорванную" пару.
     let originHostTime = Atomic<UInt64>(0)
@@ -61,6 +65,15 @@ struct RingBuffer: ~Copyable {
         left: UnsafePointer<Float>, right: UnsafePointer<Float>, stride: Int, frames: Int
     ) -> Int {
         guard frames > 0 else { return 0 }
+        inputFrames.wrappingAdd(UInt64(frames), ordering: .relaxed)
+        var probe = 0
+        while probe < frames {
+            if left[probe * stride] != 0 || right[probe * stride] != 0 {
+                audibleFrames.wrappingAdd(UInt64(frames), ordering: .relaxed)
+                break
+            }
+            probe += 1
+        }
         let write = writeIndex.load(ordering: .relaxed)
         let read = readIndex.load(ordering: .acquiring)
         let free = capacity - Int(write &- read)

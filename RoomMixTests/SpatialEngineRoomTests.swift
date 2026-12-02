@@ -160,4 +160,31 @@ struct SpatialEngineRoomTests {
         #expect(turned.left > turned.right * 1.5)
         engine.stop()
     }
+
+    /// Смена устройства: все источники сняты, Environment выброшен - новый источник комнаты
+    /// должен опрашиваться и звучать пространственно на свежем Environment.
+    @Test func roomWorksAfterEnvironmentReset() throws {
+        let engine = try SpatialEngine(offlineFormat: format)
+        let left = RoomPosition(x: -2, y: 0, z: 0)
+        try engine.attach(id: "a", node: makeTone(Pulls()), format: format, stream: nil, mode: .room, position: left)
+        _ = try render(engine, blocks: 5)
+
+        // Пока в комнате кто-то есть, Environment не трогается.
+        engine.resetEnvironmentIfIdle()
+        let pullsKept = Pulls()
+        try engine.attach(id: "b", node: makeTone(pullsKept), format: format, stream: nil, mode: .room, position: left)
+        _ = try render(engine, blocks: 5)
+        #expect(pullsKept.value > 0)
+
+        engine.detach(id: "a")
+        engine.detach(id: "b")
+        engine.resetEnvironmentIfIdle()
+
+        let pulls = Pulls()
+        try engine.attach(id: "c", node: makeTone(pulls), format: format, stream: nil, mode: .room, position: left)
+        let room = try render(engine, blocks: 20)
+        #expect(pulls.value > 0, "после сброса Environment ветка комнаты не опрашивается")
+        #expect(room.left > 0.01)
+        #expect(room.left > room.right * 1.5, "источник слева должен быть громче слева")
+    }
 }
