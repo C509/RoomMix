@@ -39,7 +39,10 @@ struct AppRowView: View {
                         .controlSize(.small)
                         .accessibilityLabel("Громкость \(source.name)")
 
-                    RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones) { setRoom(!channel.prefersRoom) }
+                    RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones, failed: channel.roomFailed) {
+                        // После сбоя клик - новая попытка включить комнату.
+                        setRoom(channel.roomFailed || !channel.prefersRoom)
+                    }
                 }
                 LevelMeterView(level: channel.level, isMuted: channel.isMuted)
             }
@@ -51,13 +54,15 @@ struct AppRowView: View {
 private struct RoomToggle: View {
     let isOn: Bool
     let isAvailable: Bool
+    /// Ветка комнаты не ожила после пересборки движка - источник временно в стерео.
+    let failed: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "circle.dotted.circle")
-                .symbolVariant(isOn && isAvailable ? .fill : .none)
-                .foregroundStyle(isOn && isAvailable ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            Image(systemName: failed && isOn ? "exclamationmark.triangle" : "circle.dotted.circle")
+                .symbolVariant(isOn && isAvailable && !failed ? .fill : .none)
+                .foregroundStyle(isOn && isAvailable && !failed ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .frame(width: 18)
         }
         .buttonStyle(.borderless)
@@ -69,6 +74,7 @@ private struct RoomToggle: View {
 
     private var helpText: String {
         guard isAvailable else { return "Комната доступна только в наушниках" }
+        if failed && isOn { return "Комната дала сбой, источник играет в стерео · нажмите, чтобы попробовать снова" }
         return isOn ? "В комнате · нажмите, чтобы вернуть в микшер" : "Поместить в комнату"
     }
 }

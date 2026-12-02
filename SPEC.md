@@ -26,7 +26,7 @@
 - Если выход не наушники - режим "Комната" недоступен, источники автоматически переходят в стерео.
 
 ### 1.3 Дизайн
-- Menu bar-приложение (без иконки в Dock), поповер шириной ~320 pt.
+- Menu bar-приложение (без иконки в Dock), поповер шириной ~320 pt, глобальный хоткей ⌃⌥M.
 - Один экран на поповер: список приложений, внизу кнопка "Комната" и выбор устройства вывода.
 - Окно комнаты - отдельное, небольшое (~480x480), можно держать поверх других окон.
 - Системные материалы и Liquid Glass, SF Symbols, без кастомных цветов, кроме акцента источников.
@@ -37,14 +37,14 @@
 ## 2. Архитектура
 
 ```
-App (SwiftUI MenuBarExtra)
+App (AppDelegate: NSStatusItem + NSPopover, NSWindow комнаты, хоткей ⌃⌥M)
  ├─ UI
  │   ├─ MixerPopoverView         список приложений, слайдеры, mute, уровни
- │   ├─ RoomWindowView           канвас комнаты (Canvas + drag), пресеты
- │   └─ SettingsView             устройство вывода, автозапуск, хоткеи
+ │   ├─ RoomWindowView           канвас комнаты (Canvas + drag), пресеты, сцены
+ │   └─ SettingsMenu             автозапуск, подсказка хоткея (меню, не окно)
  ├─ State
  │   ├─ AppAudioStore (@Observable)   источники, громкость, режим, позиция
- │   └─ PersistenceStore             JSON в Application Support по bundle ID
+ │   └─ PersistenceStore             JSON в Application Support по bundle ID + сцены
  ├─ Audio
  │   ├─ ProcessMonitor           kAudioHardwarePropertyProcessObjectList, piro-листенеры
  │   ├─ ProcessTapSource         1 tap на приложение (CATapMutedWhenTapped)
@@ -54,7 +54,7 @@ App (SwiftUI MenuBarExtra)
  │   ├─ AcousticsModel           чистые функции: расстояние -> gain, LPF, reverb send
  │   └─ OutputDeviceMonitor      смена устройства, тип (наушники / колонки)
  └─ Motion
-     └─ HeadTracking             isListenerHeadTrackingEnabled или CMHeadphoneMotionManager (fallback)
+     └─ HeadTracker / HeadPose   isListenerHeadTrackingEnabled или CMHeadphoneMotionManager (fallback)
 ```
 
 ### 2.1 Путь сигнала
@@ -124,26 +124,30 @@ RoomMix/
 ├─ CLAUDE.md
 ├─ SPEC.md
 ├─ project.yml                  XcodeGen
-├─ Makefile                     gen / build / run / test / lint
+├─ Makefile                     gen / build / test / lint / run / install / tonegen
 ├─ Config/
 │  ├─ Base.xcconfig
 │  └─ Local.xcconfig.example    DEVELOPMENT_TEAM=...
 ├─ RoomMix/
-│  ├─ App/                      RoomMixApp.swift, AppDelegate, Info.plist, entitlements
+│  ├─ App/                      RoomMixApp, AppDelegate, StatusBarController, RoomWindowController,
+│  │                            GlobalHotKey, LoginItem, TerminationSignals, Info.plist, entitlements
 │  ├─ UI/
 │  │  ├─ Mixer/                 MixerPopoverView, AppRowView, LevelMeterView
-│  │  ├─ Room/                  RoomWindowView, RoomCanvas, SourceBadge, PresetPicker
-│  │  └─ Settings/
-│  ├─ State/                    AppAudioStore, AudioSource, RoomPreset, PersistenceStore
+│  │  ├─ Room/                  RoomWindowView, RoomCanvas, SourceBadge, ListenerView, SceneMenu
+│  │  └─ Settings/              SettingsMenu
+│  ├─ State/                    AppAudioStore, MixerChannel, AudioSource, RoomPosition, LevelMeter, PersistenceStore
 │  ├─ Audio/
-│  │  ├─ CoreAudio/             ProcessMonitor, ProcessTapSource, TapAggregateDevice, AudioObject+Helpers
-│  │  ├─ Engine/                SpatialEngine, SourceNodeFactory, RingBuffer
+│  │  ├─ CoreAudio/             ProcessMonitor, ProcessInfoResolver, ProcessTapSource, TapAggregateDevice,
+│  │  │                         AudioObject+Helpers, LeakAudit
+│  │  ├─ Engine/                SpatialEngine, SourceNodeFactory, SourceRenderer, SourceStream, RingBuffer,
+│  │  │                         PositionSmoother, LatencyProbe, SourceWatchdog
 │  │  ├─ Acoustics/             AcousticsModel, RoomPresets
-│  │  └─ Devices/               OutputDeviceMonitor
-│  └─ Motion/                   HeadTracking
-├─ RoomMixTests/                AcousticsModelTests, RingBufferTests, PersistenceTests
+│  │  └─ Devices/               OutputDeviceMonitor, OutputKind
+│  └─ Motion/                   HeadTracker, HeadPose, SpatialEntitlements
+├─ RoomMixTests/                AcousticsModelTests, RingBufferTests, PersistenceTests (+ сцены, watchdog), ...
 └─ Tools/
-   └─ tonegen/                  CLI: играет тон / розовый шум для ручной проверки позиций
+   ├─ lint.sh                   автоматическая проверка правил CLAUDE.md
+   └─ tonegen/                  CLI: тон / розовый шум / щелчки для ручной проверки позиций
 ```
 
 ---
@@ -160,6 +164,16 @@ RoomMix/
 | 5 | Акустика: `AcousticsModel`, LPF, reverb blend, пресет "Фон", тесты | тесты зелёные, "Фон" не отвлекает на слух |
 | 6 | Head tracking + персональный HRTF + bypass системного Spatial Audio | при повороте головы источник остаётся на месте |
 | 7 | Полировка: сохранение, смена устройств, уровни, автозапуск, хоткеи | неделя ежедневного использования без сбоев |
+| 8 | Редизайн окна комнаты и управления помещением (§5.1) | окно комнаты - полноценный центр управления, помещение задаётся ползунками |
+
+### 5.1 Этап 8 - редизайн (пожелания после проверки этапа 7)
+- Окно комнаты: менее простой и «топорный» вид - продуманная компоновка, Liquid Glass, аккуратная типографика.
+- Более полное меню / панель в окне комнаты, в том числе **микшер звука** (громкость, mute, Микшер/Комната по приложениям) - без возврата в поповер.
+- Явная кнопка **«Сбросить положение монитора»** (центрирование: текущее направление головы = экран); сейчас это скрытый двойной клик по слушателю.
+- Кнопка **«Громкость 100 %»** у источника (сброс громкости).
+- Вместо фиксированных пресетов помещения - **ползунки параметров**, например «Размер» и «Коэффициент эха»
+  (параметры даны как пример; уточнить набор). Пересчёт через `AcousticsModel`: размер -> объём V,
+  эхо -> RT60 / поглощение A, дальше Сэбин, критическое расстояние, reverb. Пресеты могут остаться как стартовые точки.
 
 ---
 

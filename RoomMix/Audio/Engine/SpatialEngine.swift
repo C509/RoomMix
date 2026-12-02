@@ -23,8 +23,20 @@ enum SourceMode: Sendable {
 /// Движок работает, только пока есть хотя бы один источник.
 @MainActor
 final class SpatialEngine {
-    /// IO-буфер (кадры), который просим у HAL для выхода и aggregate'ов: 256 @48 кГц = 5,3 мс.
+    /// IO-буфер (кадры), который просим у HAL для выхода и aggregate'ов на проводном / встроенном выходе:
+    /// 256 @48 кГц = 5,3 мс.
     nonisolated static let preferredBufferFrames: UInt32 = 256
+    /// То же для Bluetooth: с 256 кадрами HAL фиксировал `safety_violation` и overload 10-35 раз в минуту
+    /// (лог coreaudiod 01.12) - гличи. Задержка AirPods и так ~160 мс, +5 мс буфера незаметны.
+    nonisolated static let bluetoothBufferFrames: UInt32 = 512
+
+    /// IO-буфер для устройства с данным `kAudioDevicePropertyTransportType` (`nil` - неизвестен).
+    nonisolated static func preferredBufferFrames(transport: UInt32?) -> UInt32 {
+        switch transport {
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: bluetoothBufferFrames
+        default: preferredBufferFrames
+        }
+    }
 
     struct DebugInfo: Equatable {
         var deviceLatency: Double
@@ -55,6 +67,8 @@ final class SpatialEngine {
     private var sources: [String: Source] = [:]
     private(set) var roomPreset: RoomPreset = .default
     private var device: AudioObject?
+    /// IO-буфер, выбранный для текущего выхода; его же просят aggregate'ы (общий ритм писателя и читателя).
+    private(set) var ioBufferFrames: UInt32 = SpatialEngine.preferredBufferFrames
     private var configObserver: (any NSObjectProtocol)?
     /// Ориентация головы слушателя (сцена "к экрану" без entitlement'а). Хранится, чтобы применить
     /// и к Environment, созданному позже.
@@ -87,8 +101,8 @@ final class SpatialEngine {
 
     /// Размер блока, которым движок читает кольца (IO-буфер выхода в нашем процессе).
     var readerBlockFrames: Int {
-        guard let device else { return Int(Self.preferredBufferFrames) }
-        return Int((try? device.bufferFrameSize()) ?? Self.preferredBufferFrames)
+        guard let device else { return Int(ioBufferFrames) }
+        return Int(attempt("buffer frame size", log: Self.log) { try device.bufferFrameSize() } ?? ioBufferFrames)
     }
 
     var debugInfo: DebugInfo {
@@ -100,14 +114,19 @@ final class SpatialEngine {
     }
 
     /// Привязать выход движка к устройству. При смене - короткая остановка и перезапуск.
-    func setOutputDevice(_ newDevice: AudioObject) throws {
-        guard newDevice != device else { return }
+    /// `force` - то же устройство, но сменился формат (частота): переподключить выход заново.
+    func setOutputDevice(_ newDevice: AudioObject, force: Bool = false) throws {
+        guard force || newDevice != device else { return }
         let wasRunning = engine.isRunning
         if wasRunning { engine.stop() }
         device = newDevice
+        resetEnvironmentIfIdle()
+        let transport = attempt("output transport", log: Self.log) { try newDevice.transportType() }
+        ioBufferFrames = Self.preferredBufferFrames(transport: transport)
+        Self.log.notice("output device \(newDevice.id), buffer \(self.ioBufferFrames) frames")
         try engine.outputNode.withAUAudioUnit { unit throws(any Error) in try unit.setDeviceID(newDevice.id) }
         do {
-            try newDevice.setBufferFrameSize(preferred: Self.preferredBufferFrames)
+            try newDevice.setBufferFrameSize(preferred: ioBufferFrames)
         } catch {
             // Не критично: работаем на размере по умолчанию, задержка будет видна в Debug.
             Self.log.error("buffer size: \(String(describing: error), privacy: .public)")
@@ -220,6 +239,17 @@ final class SpatialEngine {
     }
 
     // MARK: - Private
+
+    /// После смены устройства старый `AVAudioEnvironmentNode` перестаёт опрашивать новые входы
+    /// (колонки -> AirPods: ветка комнаты молчит, overflow растёт; лог 01.12). Пока в комнате никого нет,
+    /// выбрасываем его - следующий источник комнаты создаст свежий на правильной частоте.
+    /// Не `private` - покрыто `SpatialEngineRoomTests.roomWorksAfterEnvironmentReset`.
+    func resetEnvironmentIfIdle() {
+        guard let environment, !sources.values.contains(where: { $0.environmentBus != nil }) else { return }
+        engine.detach(environment)
+        self.environment = nil
+        Self.log.notice("environment node reset")
+    }
 
     private static func makeLowPass() -> AVAudioUnitEQ {
         let eq = AVAudioUnitEQ(numberOfBands: 1)
@@ -348,6 +378,7 @@ final class SpatialEngine {
         guard !engine.isRunning else { return }
         engine.prepare()
         try engine.start()
+        Self.log.notice("engine started, \(self.sources.count) sources")
         onReaderBlockSizeChange?(readerBlockFrames)
     }
 
@@ -359,7 +390,7 @@ final class SpatialEngine {
 
     /// Движок сам останавливается при смене конфигурации устройства (частота, каналы, буфер).
     private func configurationChanged() {
-        Self.log.info("configuration change, sources: \(self.sources.count)")
+        Self.log.notice("configuration change, sources: \(self.sources.count)")
         guard !sources.isEmpty else { return }
         do {
             try reconnectOutput()

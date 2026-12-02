@@ -42,7 +42,9 @@ final class SourceStream: @unchecked Sendable {
             pipeline: ticks > 0 ? LatencyProbe.seconds(ticks: ticks) : nil,
             fill: Double(state.pointee.lastFill.load(ordering: .relaxed)) / sampleRate,
             underrunFrames: ring.pointee.underrunFrames.load(ordering: .relaxed),
-            overflowFrames: ring.pointee.overflowFrames.load(ordering: .relaxed)
+            overflowFrames: ring.pointee.overflowFrames.load(ordering: .relaxed),
+            inputFrames: ring.pointee.inputFrames.load(ordering: .relaxed),
+            audibleFrames: ring.pointee.audibleFrames.load(ordering: .relaxed)
         )
     }
 
@@ -53,6 +55,9 @@ final class SourceStream: @unchecked Sendable {
         var fill: Double
         var underrunFrames: UInt64
         var overflowFrames: UInt64
+        /// Кадры, пришедшие от tap'а, и из них - в блоках с ненулевым звуком (см. `RingBuffer`).
+        var inputFrames: UInt64 = 0
+        var audibleFrames: UInt64 = 0
     }
 
     deinit {

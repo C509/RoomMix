@@ -26,6 +26,14 @@ targets:
       configs:
         Release:
           ENABLE_HARDENED_RUNTIME: YES
+  tonegen:
+    type: tool
+    platform: macOS
+    sources: [Tools/tonegen]
+    settings:
+      base:
+        PRODUCT_NAME: tonegen
+        CODE_SIGN_ENTITLEMENTS: ""
   RoomMixTests:
     type: bundle.unit-test
     platform: macOS
@@ -43,6 +51,7 @@ schemes:
     build:
       targets:
         RoomMix: all
+        tonegen: all
         RoomMixTests: [test]
     test:
       config: Debug

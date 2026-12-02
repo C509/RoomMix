@@ -4,7 +4,7 @@ import Observation
 import os
 
 /// Привязка звуковой сцены комнаты при повороте головы.
-enum SceneAnchor: Sendable {
+enum SceneAnchor: String, Codable, Sendable {
     /// Источники остаются у экрана: поворот головы компенсируется.
     case screen
     /// Сцена поворачивается вместе с головой (как обычные наушники).
@@ -30,15 +30,24 @@ final class AppAudioStore {
     var roomPreset: RoomPreset = .default {
         didSet {
             guard roomPreset != oldValue else { return }
-            engine.setRoomPreset(roomPreset)
+            // Заводской reverb и reverbBlend меняются скачком - под провалом громкости комнаты.
+            // Пресет читается в момент применения: при быстрой смене побеждает последний.
+            dipRoom { $0.engine.setRoomPreset($0.roomPreset) }
             replaceBackgroundSources()
+            scheduleSave()
         }
     }
 
     /// Привязка сцены. "К экрану" работает, только пока есть данные о голове.
     var sceneAnchor: SceneAnchor = .screen {
-        didSet { if sceneAnchor != oldValue { applyHeadTracking() } }
+        didSet {
+            guard sceneAnchor != oldValue else { return }
+            applyHeadTracking()
+            scheduleSave()
+        }
     }
+    /// Сохранённые расстановки комнаты, по имени.
+    private(set) var scenes: [RoomScene] = []
     /// Датчики головы (AirPods / Beats). Работает, пока выход - наушники и в комнате кто-то есть.
     let headTracker = HeadTracker()
     #if DEBUG
@@ -62,11 +71,25 @@ final class AppAudioStore {
     @ObservationIgnored private var lastMeterTick: TimeInterval = 0
     /// Поворот головы компенсируется нашей ориентацией слушателя (нет entitlement'а head-pose).
     @ObservationIgnored private var compensatesManually = false
+    @ObservationIgnored private let persistence: PersistenceStore
+    /// Настройки всех приложений, когда-либо звучавших (а не только живых каналов) - то, что пишется в файл.
+    @ObservationIgnored private var savedChannels: [String: ChannelSettings] = [:]
+    /// Пересоздание aggregate'ов после смены устройства / частоты.
+    @ObservationIgnored private var rebindTask: Task<Void, Never>?
+    @ObservationIgnored private var watchdogTimer: Timer?
+    @ObservationIgnored private var lastWatchdogTick: TimeInterval = 0
+    /// Когда watchdog пересобирал движок (uptime) - для эскалации `SourceWatchdog.recovery`.
+    @ObservationIgnored private var watchdogRebuilds: [TimeInterval] = []
+    /// До этого момента watchdog не судит: движок только что пересобран и копит запас.
+    @ObservationIgnored private var watchdogQuietUntil: TimeInterval = 0
 
     private static let log = Logger(subsystem: "com.local.roommix", category: "AppAudioStore")
     private static let meterInterval: TimeInterval = 1.0 / 30
+    /// Ramp gain к нулю перед сменой устройства (рендер доходит до ~95 % за 12 мс).
+    static let rebindFade: Duration = .milliseconds(20)
 
-    init() {
+    init(persistence: PersistenceStore = PersistenceStore(url: PersistenceStore.defaultURL)) {
+        self.persistence = persistence
         let engine = SpatialEngine()
         self.engine = engine
         smoother = PositionSmoother { id, position in engine.setPosition(id: id, position) }
@@ -79,6 +102,8 @@ final class AppAudioStore {
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        LeakAudit.sweep()
+        restoreState()
         engine.onReaderBlockSizeChange = { [weak self] frames in
             guard let self else { return }
             for channel in channels.values { channel.readerBlockSizeChanged(frames) }
@@ -91,6 +116,8 @@ final class AppAudioStore {
         applyHeadTracking()
         outputMonitor.onChange = { [weak self] in self?.outputDeviceChanged() }
         outputMonitor.onKindChange = { [weak self] kind in self?.outputKindChanged(kind) }
+        outputMonitor.onFormatChange = { [weak self] in self?.rebindAll(reason: "format", forceEngine: true) }
+        outputMonitor.onDeviceDied = { [weak self] in self?.outputDeviceDied() }
         monitor.onChange = { [weak self] processes in self?.update(processes) }
         do {
             try outputMonitor.start()
@@ -99,6 +126,7 @@ final class AppAudioStore {
         } catch {
             Self.log.error("start: \(String(describing: error), privacy: .public)")
         }
+        startWatchdog()
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -110,14 +138,22 @@ final class AppAudioStore {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        persistence.save(currentState())
         setMetering(false)
+        watchdogTimer?.invalidate()
+        watchdogTimer = nil
+        rebindTask?.cancel()
+        rebindTask = nil
         monitor.stop()
         monitor.onChange = nil
         headTracker.stop()
         outputMonitor.stop()
         outputMonitor.onChange = nil
+        outputMonitor.onFormatChange = nil
+        outputMonitor.onDeviceDied = nil
         for channel in channels.values { channel.disconnect() }
         engine.stop()
+        LeakAudit.report(context: "stop")
         if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
         terminateObserver = nil
     }
@@ -132,6 +168,8 @@ final class AppAudioStore {
             channel.position = RoomGeometry.initialPosition(index: placed)
         }
         channel.prefersRoom = inRoom
+        // Явное включение комнаты - новая попытка после отказа watchdog'а.
+        if inRoom { channel.roomFailed = false }
         refreshHeadTracker()
     }
 
@@ -143,6 +181,38 @@ final class AppAudioStore {
             channel.position = backgroundPosition(index: others)
         }
         channel.isBackground = isBackground
+    }
+
+    // MARK: - Сцены
+
+    /// Сохранить текущую расстановку комнаты. Сцена с тем же именем заменяется.
+    func saveScene(named rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let scene = RoomScene.capture(name: name, roomPreset: roomPreset, channels: savedChannels)
+        var next = scenes.filter { $0.name != name }
+        next.append(scene)
+        scenes = next.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        scheduleSave()
+    }
+
+    /// Загрузить сцену: помещение, кто в комнате и где. Источники переезжают плавно (`PositionSmoother`),
+    /// ветки переключаются без щелчка (`MixerChannel.syncEngine`). Незвучащим приложениям сцена
+    /// применится при их появлении.
+    func loadScene(_ scene: RoomScene) {
+        roomPreset = scene.roomPreset
+        let next = scene.apply(to: savedChannels)
+        savedChannels = next
+        for (bundleID, channel) in channels {
+            if let settings = next[bundleID] { channel.applyRoom(settings) }
+        }
+        refreshHeadTracker()
+        scheduleSave()
+    }
+
+    func deleteScene(_ scene: RoomScene) {
+        scenes.removeAll { $0.name == scene.name }
+        scheduleSave()
     }
 
     /// Индикаторы обновляются только пока поповер на экране.
@@ -184,9 +254,18 @@ final class AppAudioStore {
 
         // Каналы создаём до публикации sources, чтобы строка UI сразу нашла свой канал.
         for source in grouped where channels[source.id] == nil {
-            let channel = MixerChannel(id: source.id, engine: engine, smoother: smoother)
+            let channel = MixerChannel(id: source.id, engine: engine, smoother: smoother, settings: savedChannels[source.id])
             channel.roomAvailable = isHeadphones
+            channel.onSettingsChange = { [weak self, weak channel] in
+                guard let self, let channel else { return }
+                savedChannels[channel.id] = channel.settings
+                scheduleSave()
+            }
             channels[source.id] = channel
+            if savedChannels[source.id] == nil {
+                savedChannels[source.id] = channel.settings
+                scheduleSave()
+            }
         }
         if grouped != sources { sources = grouped }
         refreshHeadTracker()
@@ -202,7 +281,7 @@ final class AppAudioStore {
             let wanted = channel.tappedProcesses.intersection(alive)
                 .union(playingByID[bundleID]?.processObjectIDs ?? [])
             if wanted.isEmpty {
-                if channel.isAttached { channel.disconnect() }
+                if channel.isAttached || channel.isRebinding { channel.disconnect() }
                 continue
             }
             guard let outputUID else { continue }
@@ -212,22 +291,120 @@ final class AppAudioStore {
         }
     }
 
-    /// Aggregate привязан к конкретному выходу - при смене пересоздаём все; движок переключаем первым.
+    /// Aggregate привязан к конкретному выходу - при смене пересоздаём все (tap'ы остаются).
     private func outputDeviceChanged() {
-        let previousUID = outputUID
-        applyOutputDevice()
-        let newUID = outputUID
-        guard newUID != previousUID else { return }
-        for (bundleID, channel) in channels where channel.isAttached {
-            let processes = channel.tappedProcesses
-            channel.disconnect()
-            channel.clearFailure()
-            if let newUID {
-                channel.connect(processes: processes, name: names[bundleID] ?? bundleID, outputUID: newUID)
+        let newUID = attempt("current output", log: Self.log) { try OutputDeviceMonitor.currentOutput().uid }
+        guard newUID != outputUID || rebindTask != nil else { return }
+        Self.log.notice("output \(self.outputUID ?? "-", privacy: .public) -> \(newUID ?? "-", privacy: .public)")
+        // Новое устройство - новый шанс для источников, которые watchdog перевёл в стерео.
+        watchdogRebuilds.removeAll()
+        for channel in channels.values { channel.roomFailed = false }
+        // force: при переключении отслеживания головы macOS на ~40 мс уводит выход на динамики и обратно -
+        // ID устройства тот же, но Bluetooth-поток перестроен, и движок надо пересобрать (лог 01.12, 18:07:18).
+        rebindAll(reason: "device", forceEngine: true)
+    }
+
+    /// Устройство исчезло: его aggregate'ы мертвы, снимаем их сразу (tap'ы держат оригинал заглушённым),
+    /// новые создаст `rebindAll`, когда сменится устройство по умолчанию.
+    private func outputDeviceDied() {
+        for channel in channels.values where channel.isAttached || channel.isRebinding {
+            channel.beginRebind()
+            channel.dropAggregate()
+        }
+        rebindAll(reason: "device died", forceEngine: true)
+    }
+
+    /// Горячая смена выхода без щелчка и без "прострела" оригинала:
+    /// gain -> 0 и tap в `.muted` -> пауза на ramp -> снять старые aggregate'ы -> переключить движок ->
+    /// новые aggregate'ы на те же tap'ы -> gain плавно вверх. Повторный вызов во время паузы - побеждает последний.
+    private func rebindAll(reason: String, forceEngine: Bool) {
+        rebindTask?.cancel()
+        var count = 0
+        for channel in channels.values where channel.isAttached || channel.isRebinding {
+            channel.beginRebind()
+            count += 1
+        }
+        Self.log.notice("rebind (\(reason, privacy: .public)): \(count) channels")
+        rebindTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.rebindFade)
+            guard let self, !Task.isCancelled else { return }
+            rebindTask = nil
+            watchdogQuietUntil = ProcessInfo.processInfo.systemUptime + SourceWatchdog.settleTime
+            let rebinding = channels.values.filter(\.isRebinding)
+            // Сначала все ноды из движка: Environment переподключается на новую частоту, только когда он пуст.
+            for channel in rebinding { channel.dropAggregate() }
+            applyOutputDevice(force: forceEngine)
+            for channel in rebinding { channel.finishRebind(outputUID: outputUID) }
+            for channel in channels.values { channel.clearFailure() }
+            monitor.refresh()
+        }
+    }
+
+    private func startWatchdog() {
+        lastWatchdogTick = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: SourceWatchdog.interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickWatchdog() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watchdogTimer = timer
+    }
+
+    /// Источник, который движок перестал опрашивать: сначала пересборка движка целиком
+    /// (новый Environment), после `SourceWatchdog.maxRebuilds` неудач - источники комнаты уходят в стерео.
+    private func tickWatchdog() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastWatchdogTick
+        lastWatchdogTick = now
+        // Счётчики проверяем каждый тик, чтобы база overflow была свежей и после паузы.
+        let stalled = channels.values.filter { $0.checkStalled(elapsed: elapsed) }
+        guard rebindTask == nil, now >= watchdogQuietUntil else { return }
+        if let outputUID {
+            let playing = Set(sources.map(\.id))
+            for channel in channels.values where !stalled.contains(where: { $0 === channel })
+                && channel.checkDeaf(elapsed: elapsed, sourcePlaying: playing.contains(channel.id)) {
+                Self.log.notice("watchdog: \(channel.id, privacy: .public) tap silent while app plays, recreating tap")
+                channel.recreateTap(name: names[channel.id] ?? channel.id, outputUID: outputUID)
             }
         }
-        for channel in channels.values { channel.clearFailure() }
-        monitor.refresh()
+        guard !stalled.isEmpty else { return }
+        let stalledIDs = stalled.map(\.id).sorted().joined(separator: ", ")
+        switch SourceWatchdog.recovery(previousRebuilds: watchdogRebuilds, now: now) {
+        case .rebuildEngine:
+            watchdogRebuilds.append(now)
+            Self.log.notice("watchdog: \(stalledIDs, privacy: .public) stalled, rebuilding engine")
+            rebindAll(reason: "watchdog", forceEngine: true)
+        case .fallbackToMixer:
+            watchdogRebuilds.removeAll()
+            let room = stalled.filter(\.isRoomActive)
+            Self.log.error("watchdog: \(stalledIDs, privacy: .public) still stalled after rebuilds, room -> mixer for \(room.count)")
+            for channel in room { channel.roomFailed = true }
+            // Если в комнате никого не было - хотя бы не долбим движок каждую секунду.
+            watchdogQuietUntil = now + SourceWatchdog.recoveryWindow
+        }
+    }
+
+    // MARK: - Сохранение
+
+    private func restoreState() {
+        let state = persistence.load()
+        savedChannels = state.channels
+        scenes = state.scenes
+        roomPreset = state.roomPreset
+        sceneAnchor = state.sceneAnchor
+    }
+
+    private func currentState() -> SavedState {
+        var state = SavedState()
+        state.channels = savedChannels
+        state.roomPreset = roomPreset
+        state.sceneAnchor = sceneAnchor
+        state.scenes = scenes
+        return state
+    }
+
+    private func scheduleSave() {
+        guard isRunning else { return }
+        persistence.scheduleSave { [weak self] in self?.currentState() }
     }
 
     /// Наушники отключены - источники комнаты уходят в стерео; подключены - возвращаются.
@@ -247,12 +424,34 @@ final class AppAudioStore {
     }
 
     /// "К экрану": с entitlement'ом поворот делает сам AVAudioEngine, без него - мы по `HeadTracker`.
-    /// "К голове" или колонки: слушатель смотрит строго вперёд.
+    /// "К голове" или колонки: слушатель смотрит строго вперёд. Переключение - скачок ориентации,
+    /// поэтому под провалом громкости комнаты.
     private func applyHeadTracking() {
-        let compensate = sceneAnchor == .screen && isHeadphones
-        engine.setSystemHeadTracking(compensate && SpatialEntitlements.headPose)
-        compensatesManually = compensate && !SpatialEntitlements.headPose
-        engine.setListenerOrientation(HeadPose.listenerOrientation(compensatesManually ? headTracker.pose : .zero))
+        dipRoom { store in
+            let compensate = store.sceneAnchor == .screen && store.isHeadphones
+            store.engine.setSystemHeadTracking(compensate && SpatialEntitlements.headPose)
+            store.compensatesManually = compensate && !SpatialEntitlements.headPose
+            store.engine.setListenerOrientation(
+                HeadPose.listenerOrientation(store.compensatesManually ? store.headTracker.pose : .zero)
+            )
+        }
+    }
+
+    /// Изменение, которое движок применяет скачком (без ramp), - только когда источники комнаты молчат:
+    /// gain -> 0 (ramp рендера ~12 мс) -> пауза `MixerChannel.modeSwitchMute` -> изменение -> gain обратно.
+    /// Если в комнате никто не звучит, изменение применяется сразу.
+    private func dipRoom(_ change: @escaping @MainActor (AppAudioStore) -> Void) {
+        let audible = channels.values.filter { $0.isRoomActive && $0.isAttached }
+        guard !audible.isEmpty else {
+            change(self)
+            return
+        }
+        for channel in audible { channel.beginDip() }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: MixerChannel.modeSwitchMute)
+            if let self { change(self) }
+            for channel in audible { channel.endDip() }
+        }
     }
 
     private func tickMeters() {
@@ -274,13 +473,15 @@ final class AppAudioStore {
     }
 
     /// Прочитать текущий выход и привязать к нему движок.
-    private func applyOutputDevice() {
+    private func applyOutputDevice(force: Bool = false) {
+        guard let output = attempt("current output", log: Self.log, { try OutputDeviceMonitor.currentOutput() }) else {
+            outputUID = nil
+            return
+        }
+        outputUID = output.uid
         do {
-            let output = try OutputDeviceMonitor.currentOutput()
-            outputUID = output.uid
-            try engine.setOutputDevice(output.device)
+            try engine.setOutputDevice(output.device, force: force)
         } catch {
-            if (try? OutputDeviceMonitor.currentOutput()) == nil { outputUID = nil }
             Self.log.error("output device: \(String(describing: error), privacy: .public)")
         }
     }

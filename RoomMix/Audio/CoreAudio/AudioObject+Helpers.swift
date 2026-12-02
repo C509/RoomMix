@@ -11,6 +11,26 @@ struct CoreAudioError: Error, CustomStringConvertible {
     var description: String {
         "\(context) '\(fourCC(selector))' failed: '\(fourCC(UInt32(bitPattern: status)))' (\(status))"
     }
+
+    /// Объект исчез между вызовами (процесс завершился, устройство отключили) - ожидаемая гонка.
+    var isMissingObject: Bool {
+        status == kAudioHardwareBadObjectError || status == kAudioHardwareBadDeviceError
+    }
+}
+
+/// Core Audio-вызов, ошибка которого не должна прерывать работу: она уходит в лог, результат - `nil`.
+/// Вместо `try?`: ни один `OSStatus` не теряется молча. Исчезнувший объект - уровень `debug`, остальное - `error`.
+/// - Parameter foreign: объект чужой (обход всех устройств / tap'ов системы) - любая ошибка ожидаема, `debug`.
+func attempt<T>(_ context: StaticString, log: Logger, foreign: Bool = false, _ body: () throws -> T) -> T? {
+    do {
+        return try body()
+    } catch let error as CoreAudioError where foreign || error.isMissingObject {
+        log.debug("\(context.description, privacy: .public): \(error.description, privacy: .public)")
+        return nil
+    } catch {
+        log.error("\(context.description, privacy: .public): \(String(describing: error), privacy: .public)")
+        return nil
+    }
 }
 
 /// FourCC-код в читаемом виде ('prs#'), иначе - число.
@@ -239,6 +259,25 @@ extension AudioObject {
         try read(kAudioDevicePropertyNominalSampleRate, as: Float64.self)
     }
 
+    /// `kAudioDevicePropertyDeviceIsAlive`: устройство ещё существует (AirPods могли отключиться).
+    func isAlive() throws -> Bool {
+        try read(kAudioDevicePropertyDeviceIsAlive, as: UInt32.self) != 0
+    }
+
+    /// Прочитать CF/ObjC-объект (например, `CATapDescription` из `kAudioTapPropertyDescription`).
+    func readObject<T: AnyObject>(
+        _ selector: AudioObjectPropertySelector,
+        as type: T.Type,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+    ) throws -> T? {
+        var address = AudioObjectPropertyAddress(selector, scope: scope, element: element)
+        var value: Unmanaged<AnyObject>?
+        var size = UInt32(MemoryLayout<Unmanaged<AnyObject>?>.size)
+        try check(AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value), selector, "readObject")
+        return value?.takeRetainedValue() as? T
+    }
+
     /// Регистрирует IO-блок. `queue == nil` - блок вызывается прямо на IO-потоке HAL.
     func createIOProc(block: @escaping AudioDeviceIOBlock) throws -> AudioDeviceIOProcID {
         var procID: AudioDeviceIOProcID?
@@ -247,6 +286,29 @@ extension AudioObject {
             throw CoreAudioError(status: kAudioHardwareIllegalOperationError, selector: 0, context: "createIOProc nil")
         }
         return procID
+    }
+
+    /// `kAudioDevicePropertyIOProcStreamUsage`: IOProc не использует выходные потоки устройства
+    /// (получит NULL-буферы). Вызывать до `start`.
+    func disableOutputStreams(for procID: AudioDeviceIOProcID) throws {
+        let scope = kAudioObjectPropertyScopeOutput
+        let streams = try readArray(kAudioDevicePropertyStreams, of: AudioObjectID.self, scope: scope)
+        guard !streams.isEmpty else { return }
+        guard let offset = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn) else {
+            throw CoreAudioError(status: kAudioHardwareBadPropertySizeError,
+                                 selector: kAudioDevicePropertyIOProcStreamUsage, context: "stream usage layout")
+        }
+        let size = offset + streams.count * MemoryLayout<UInt32>.stride
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment)
+        defer { raw.deallocate() }
+        let usage = raw.bindMemory(to: AudioHardwareIOProcStreamUsage.self, capacity: 1)
+        usage.pointee.mIOProc = unsafeBitCast(procID, to: UnsafeMutableRawPointer.self)
+        usage.pointee.mNumberStreams = UInt32(streams.count)
+        let flags = (raw + offset).bindMemory(to: UInt32.self, capacity: streams.count)
+        for index in 0..<streams.count { flags[index] = 0 }
+        var address = AudioObjectPropertyAddress(kAudioDevicePropertyIOProcStreamUsage, scope: scope)
+        try check(AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(size), raw),
+                  kAudioDevicePropertyIOProcStreamUsage, "disableOutputStreams")
     }
 
     func start(_ procID: AudioDeviceIOProcID) throws {
@@ -285,5 +347,15 @@ enum AudioHardware {
 
     static func destroyAggregateDevice(_ device: AudioObject) throws {
         try check(AudioHardwareDestroyAggregateDevice(device.id), 0, "AudioHardwareDestroyAggregateDevice")
+    }
+
+    /// Все устройства, видимые этому процессу (в том числе его приватные aggregate'ы).
+    static func devices() throws -> [AudioObject] {
+        try AudioObject.system.readArray(kAudioHardwarePropertyDevices, of: AudioObjectID.self).map(AudioObject.init)
+    }
+
+    /// Все process tap'ы, видимые этому процессу (в том числе его приватные).
+    static func taps() throws -> [AudioObject] {
+        try AudioObject.system.readArray(kAudioHardwarePropertyTapList, of: AudioObjectID.self).map(AudioObject.init)
     }
 }

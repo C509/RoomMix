@@ -18,7 +18,7 @@ final class ProcessTapSource {
     init(processes: [AudioObjectID], name: String) throws {
         let sorted = processes.sorted()
         let description = CATapDescription(stereoMixdownOfProcesses: sorted)
-        description.name = "RoomMix: \(name)"
+        description.name = LeakAudit.tapNamePrefix + name
         description.muteBehavior = .mutedWhenTapped
         description.isPrivate = true
         description.isExclusive = false
@@ -27,7 +27,9 @@ final class ProcessTapSource {
         do {
             uid = try object.readString(kAudioTapPropertyUID) ?? description.uuid.uuidString
         } catch {
-            try? AudioHardware.destroyProcessTap(object)
+            do { try AudioHardware.destroyProcessTap(object) } catch let teardown {
+                Self.log.error("destroy tap: \(String(describing: teardown), privacy: .public)")
+            }
             throw error
         }
         self.object = object
@@ -42,6 +44,20 @@ final class ProcessTapSource {
         description.processes = sorted
         try object.writeObject(kAudioTapPropertyDescription, description)
         processes = sorted
+    }
+
+    /// Переключить глушение оригинала на живом tap'е: `.muted` - на время пересоздания aggregate'а
+    /// (tap никто не читает, а звук приложения не должен прорваться напрямую).
+    func setMuteBehavior(_ behavior: CATapMuteBehavior) throws {
+        guard description.muteBehavior != behavior, !isDestroyed else { return }
+        let previous = description.muteBehavior
+        description.muteBehavior = behavior
+        do {
+            try object.writeObject(kAudioTapPropertyDescription, description)
+        } catch {
+            description.muteBehavior = previous
+            throw error
+        }
     }
 
     /// Идемпотентно. Вызывать после уничтожения aggregate, в который входит tap.

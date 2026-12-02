@@ -73,6 +73,21 @@ struct RingBufferTests {
         }
     }
 
+    @Test func countsInputAndAudibleFrames() {
+        withRing(capacity: 64) { ring in
+            let silence = [Float](repeating: 0, count: 40)
+            silence.withUnsafeBufferPointer { p in
+                _ = ring.pointee.write(left: p.baseAddress!, right: p.baseAddress! + 1, stride: 2, frames: 20)
+            }
+            #expect(ring.pointee.inputFrames.load(ordering: .relaxed) == 20)
+            #expect(ring.pointee.audibleFrames.load(ordering: .relaxed) == 0)
+            // Блок со звуком считается целиком, даже если часть отброшена переполнением.
+            writeSequence(ring, start: 1, frames: 50)
+            #expect(ring.pointee.inputFrames.load(ordering: .relaxed) == 70)
+            #expect(ring.pointee.audibleFrames.load(ordering: .relaxed) == 50)
+        }
+    }
+
     @Test func overflowDropsNewestAndKeepsBufferedData() {
         withRing(capacity: 64) { ring in
             #expect(writeSequence(ring, start: 0, frames: 50) == 50)

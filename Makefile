@@ -4,10 +4,14 @@ export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
 SCHEME  := RoomMix
 DERIVED := build
 APP     := $(DERIVED)/Build/Products/Debug/RoomMix.app
-XCB     := xcodebuild -project RoomMix.xcodeproj -scheme $(SCHEME) -configuration Debug \
+XCB_ANY := xcodebuild -project RoomMix.xcodeproj -scheme $(SCHEME) \
            -destination 'platform=macOS' -derivedDataPath $(DERIVED)
+XCB     := $(XCB_ANY) -configuration Debug
+RELEASE_APP := $(DERIVED)/Build/Products/Release/RoomMix.app
+INSTALL_DIR := /Applications
+TONEGEN := $(DERIVED)/Build/Products/Debug/tonegen
 
-.PHONY: gen build test run clean
+.PHONY: gen build test lint run install tonegen clean
 
 gen:
 	xcodegen generate --quiet
@@ -18,9 +22,25 @@ build: gen
 test: gen
 	$(XCB) test
 
+# Правила CLAUDE.md, которые проверяются автоматически (см. Tools/lint.sh).
+lint:
+	Tools/lint.sh
+
 run: build
 	@pkill -x RoomMix || true
 	open "$(APP)"
+
+# Release-копия в /Applications: для ежедневного использования и автозапуска (SMAppService).
+install: gen
+	$(XCB_ANY) -configuration Release build
+	@pkill -x RoomMix || true
+	rm -rf "$(INSTALL_DIR)/RoomMix.app"
+	ditto "$(RELEASE_APP)" "$(INSTALL_DIR)/RoomMix.app"
+	open "$(INSTALL_DIR)/RoomMix.app"
+
+# Тестовый сигнал для ручной проверки позиций: make tonegen ARGS="clicks 20"
+tonegen: build
+	"$(TONEGEN)" $(ARGS)
 
 clean:
 	rm -rf $(DERIVED) RoomMix.xcodeproj

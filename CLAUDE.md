@@ -4,7 +4,7 @@ Menu bar-приложение для macOS 27: громкость по прил�
 Полная спецификация: `SPEC.md`. Читай её перед каждым этапом.
 
 ## Стек
-- Swift 6 (strict concurrency), SwiftUI, `MenuBarExtra(.window)`, `@Observable`.
+- Swift 6 (strict concurrency), SwiftUI, `@Observable`. Строка меню - свой `NSStatusItem` + `NSPopover` с SwiftUI-содержимым (у `MenuBarExtra` нет API открыть поповер программно, а он нужен хоткею ⌃⌥M); окно комнаты - `NSWindow` + `NSHostingView`.
 - Core Audio Process Taps (`AudioHardwareCreateProcessTap`, `CATapDescription`), приватный aggregate device.
 - AVAudioEngine + `AVAudioEnvironmentNode` (HRTF), CoreMotion как fallback для head tracking.
 - Deployment target: macOS 27.0. Без sandbox. Без сторонних зависимостей (кроме XcodeGen для генерации проекта).
@@ -13,16 +13,19 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - `make gen` - `xcodegen generate`
 - `make build` - `xcodebuild -scheme RoomMix -configuration Debug build`
 - `make test` - юнит-тесты
+- `make lint` - автоматическая проверка правил ниже (`Tools/lint.sh`)
 - `make run` - сборка и запуск .app
-- Перед завершением любой задачи: `make build && make test` без ошибок и предупреждений.
+- `make install` - Release-копия в /Applications (для ежедневного использования и автозапуска)
+- `make tonegen ARGS="clicks 20"` - тестовый сигнал (`tone <Гц>`, `pink`, `clicks`) для проверки позиций
+- Перед завершением любой задачи: `make build && make test && make lint` без ошибок и предупреждений (кроме сообщения Xcode `appintentsmetadataprocessor ... skipped` - его не отключить).
 
 ## Правила
 - Не редактируй `.xcodeproj` / `.pbxproj` руками - только `project.yml` + `make gen`.
 - Realtime-код (IOProc, `AVAudioSourceNode` render block): никаких аллокаций, локов, `print`, Swift-коллекций с рефкаунтингом, `async`. Только заранее выделенные буферы и атомики.
-- Все обращения к Core Audio - через типизированные хелперы в `Audio/CoreAudio/AudioObject+Helpers.swift`, каждый `OSStatus` проверяется и превращается в `throw`.
+- Все обращения к Core Audio - через типизированные хелперы в `Audio/CoreAudio/AudioObject+Helpers.swift`, каждый `OSStatus` проверяется и превращается в `throw`. Не `try?`, а `attempt(_:log:_:)`: ошибка попадает в лог.
 - Каждый созданный tap и aggregate device обязательно уничтожается (`AudioHardwareDestroyProcessTap`, `AudioHardwareDestroyAggregateDevice`) при выходе, смене устройства и исчезновении процесса.
 - Свой процесс всегда исключён из tap'ов.
-- Изменения громкости и позиций сглаживаются (ramp 10-20 мс), чтобы не было щелчков.
+- Изменения громкости и позиций сглаживаются (ramp 10-20 мс), чтобы не было щелчков. То, что движок применяет скачком (ветка, reverb, ориентация слушателя), - под провалом gain (`MixerChannel.beginDip`, `AppAudioStore.dipRoom`).
 - Акустические формулы живут только в `AcousticsModel` как чистые функции и покрыты тестами.
 - UI: минимализм. Системные материалы, SF Symbols, никаких лишних экранов. Новая настройка в UI - только если без неё нельзя.
 - Не выдумывай API. Если не уверен в сигнатуре Core Audio / AVFAudio для macOS 27 - проверь заголовки SDK (`xcrun --show-sdk-path`) и скажи, что проверил.
@@ -44,18 +47,21 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - [x] 5 Акустика
 - [x] 6 Head tracking (fallback `CMHeadphoneMotionManager`, «К экрану / К голове», стрелка головы; проверено на слух)
   - Путь с entitlement'ами (head-pose, персональный HRTF) включается через `Local.xcconfig` (см. example) и не проверен: нет Apple ID / профиля.
-- [ ] 7 Полировка
-  - В режиме Микшер наш выход, похоже, обрабатывается системным Spatial Audio с head tracking, хотя `AVGameBypassSystemSpatialAudio` прочитан (лог при старте). Выяснить другой механизм.
-  - Задержка реакции на поворот (Bluetooth 160 мс + конвейер ~17 мс + сэмплы датчиков) заметна - измерить motion-to-sound, сравнить с RoomMix выключенным.
-  - Переподключение наушников: движок иногда перестаёт опрашивать source-ноды (overflow растёт, лечится перезапуском). Нужен watchdog: кольцо полное > ~0,5 с -> пересоздать канал.
-  - Пересоздавать aggregate + движок не только при смене default device, но и при смене частоты / формата текущего (гипотеза: «странный» звук Safari после переподключения и при включении head tracking на AirPods).
-  - При исчезновении устройства aggregate'ы какое-то время ссылаются на мёртвый объект (`no object with given ID`, `server failed to start`) - уничтожать сразу по `kAudioDevicePropertyDeviceIsAlive`.
-  - События устройств и перезапуски движка логировать уровнем `notice` (info не сохраняется в `log show`). В zsh вызывать `/usr/bin/log`, `log` - встроенная команда.
-  - Задержка YouTube ощутима с RoomMix: браузер компенсирует только задержку своего устройства, наш перехват в расчёт не входит.
-  - Сохранять между запусками пресет помещения, «Фон» и препятствие источников.
-  - Классификация наушников эвристическая (Bluetooth-колонки = наушники, USB-ЦАП = колонки) - при необходимости «Считать наушниками» в контекстном меню.
+- [x] 7 Полировка (проверено на слух 02.12: все 7 пунктов чеклиста)
+  - Сохранение по bundle ID (громкость, mute, режим, позиция, «Фон», препятствие, помещение, привязка) и сцены; горячая смена устройств (tap не отпускается, `.muted` на время пересоздания aggregate'а); пересоздание при смене частоты, по `DeviceIsAlive` и `IOStoppedAbnormally`; watchdog: зависший источник -> пересборка движка (2 за 30 с, потом стерео), «оглохший» tap -> новый tap (`SilenceTracker`); автозапуск (только из «Программ», `make install`, Release с hardened runtime перехватывает звук, разрешение спрашивается один раз); хоткей ⌃⌥M на `NSStatusItem`; аудит утечек + SIGTERM (чисто после `pkill`, «Выйти» и выхода из системы); `make lint`; `tonegen`.
+  - Системный Spatial Audio AirPods: публичного API отключить его для своего выхода или чужого потока на macOS нет (`intendedSpatialExperience` - только visionOS, SDK 27.2), `AVGameBypassSystemSpatialAudio` не помогает. Каждое переключение режима в Пункте управления перезапускает поток Safari - лечит `SilenceTracker` (звук возвращается за ~5 с). `DeviceHasChanged` только логируется: за тесты 02.12 не пришёл ни разу.
+  - Открыто: задержка реакции на поворот (Bluetooth 160 мс + конвейер ~17 мс) - измерить motion-to-sound; задержка видео в браузере с RoomMix (браузер не учитывает наш перехват); классификация наушников эвристическая; tap ловит и `systemsoundserverd` (системные звуки) - решить, исключать ли.
+  - В zsh вызывать `/usr/bin/log`, `log` - встроенная команда.
+- [ ] 8 Редизайн (SPEC §5.1): окно комнаты как центр управления с микшером, «Сбросить положение монитора», «Громкость 100 %», ползунки помещения («Размер», «Коэффициент эха») вместо пресетов, менее топорный дизайн.
 
 ## Известные подводные камни
+- После смены выходного устройства старый `AVAudioEnvironmentNode` перестаёт опрашивать новые входы (колонки -> AirPods: комната молчит, overflow растёт). Environment пересоздаётся в `SpatialEngine.setOutputDevice` (`resetEnvironmentIfIdle`). Пересоздание одного канала это не лечит - watchdog пересобирает движок целиком, после 2 неудач за 30 с источник уходит в стерео (`roomFailed`).
+- Bluetooth с IO-буфером 256 кадров: HAL пишет `safety_violation` / `Audio IO Overload` 10-35 раз в минуту - гличи. Для Bluetooth буфер 512 (`SpatialEngine.preferredBufferFrames(transport:)`). Выход aggregate'ов выключен через `kAudioDevicePropertyIOProcStreamUsage` - иначе HAL гоняет для него лишний IO-контекст с тишиной. Проверка: `/usr/bin/log show --last 10m --predicate 'process == "coreaudiod" AND eventMessage CONTAINS "Audio IO Overload thread"'`.
+- Под `make test` приложение - только хост тест-бандла (`AppDelegate.isRunningTests`): звук, status item, хоткей и `state.json` не трогаются.
+- Наши tap'ы и aggregate'ы приватные: в Audio MIDI Setup их не видно никогда. Утечки - по логу `audit stop` (`LeakAudit`); список устройств HAL обновляется с задержкой, поэтому аудит пересканирует до 100 мс.
+- `pkill` шлёт SIGTERM, при котором `willTerminate` не приходит - его переводит в `terminate` `TerminationSignals`.
+- `SMAppService.mainApp` регистрирует путь текущего .app: автозапуск включается только у копии в «Программах».
+- `AVAudioEngine.connect(_:to:format:)` устарел в macOS 27 - `connectNode(_:to:format:)` с `throws`.
 - `AVAudioEnvironmentNode` пространственно обрабатывает только моно-входы: стерео надо даунмиксить или раскладывать на 2 моно-точки.
 - Без `AVGameBypassSystemSpatialAudio` системный Spatial Audio может обработать наш выход второй раз.
 - Entitlement `com.apple.developer.coremotion.head-pose` может не подписаться личным профилем - тогда fallback на `CMHeadphoneMotionManager`.
@@ -67,4 +73,5 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - `auAudioUnit` устарел в macOS 27 - использовать `withAUAudioUnit`.
 - Restricted entitlements (`com.apple.developer.coremotion.head-pose`, `...spatial-audio.profile-access`) с ad-hoc подписью: `codesign` проходит, но AMFI убивает процесс при запуске (exit 137). Нужен provisioning-профиль; по умолчанию `CODE_SIGN_ENTITLEMENTS` в `Base.xcconfig` - без них.
 - Персональный HRTF: в AVFAudio для macOS публичного API нет (PHASE `RenderingMode.client` - только visionOS). Только entitlement.
+- Приложение перезапустило свой аудиопоток (Safari при смене режима Spatial Audio) - tap может навсегда «оглохнуть»: IOProc идёт, в буферах нули. Лечит только новый tap; детектор - счётчик `audibleFrames` кольца.
 - `listenerAngularOrientation`: yaw > 0 - поворот слушателя вправо; у CoreMotion yaw > 0 - влево (`HeadPose`, тест `listenerYawSign`).

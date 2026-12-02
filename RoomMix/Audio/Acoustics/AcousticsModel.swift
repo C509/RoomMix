@@ -92,7 +92,7 @@ enum AcousticsModel {
     // MARK: - Препятствия
 
     /// Что стоит между источником и слушателем.
-    enum Barrier: String, CaseIterable, Sendable {
+    enum Barrier: String, CaseIterable, Codable, Sendable {
         case none
         /// Предмет на пути: глушится только прямой звук (`obstruction`).
         case object

@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Окно "Комната": вид сверху, слушатель в центре, источники перетаскиваются мышью.
 struct RoomWindowView: View {
-    static let windowID = "room"
     static let side: CGFloat = 480
 
     let store: AppAudioStore
@@ -20,13 +19,16 @@ struct RoomWindowView: View {
                 RoomCanvas(store: store)
                     .overlay(alignment: .topLeading) {
                         @Bindable var store = store
-                        Picker("Помещение", selection: $store.roomPreset) {
-                            ForEach(RoomPreset.allCases) { preset in Text(preset.title).tag(preset) }
+                        HStack(spacing: 8) {
+                            Picker("Помещение", selection: $store.roomPreset) {
+                                ForEach(RoomPreset.allCases) { preset in Text(preset.title).tag(preset) }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                            .help("Помещение: реверберация и дальность «Фона»")
+                            SceneMenu(store: store)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                        .help("Помещение: реверберация и дальность «Фона»")
                         .padding(8)
                     }
                     .overlay(alignment: .topTrailing) {
@@ -55,6 +57,5 @@ struct RoomWindowView: View {
             }
         }
         .frame(width: Self.side, height: Self.side)
-        .containerBackground(.regularMaterial, for: .window)
     }
 }

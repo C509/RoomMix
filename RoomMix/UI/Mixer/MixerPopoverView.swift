@@ -3,7 +3,8 @@ import SwiftUI
 /// Содержимое поповера: звучащие приложения с громкостью, mute и уровнем.
 struct MixerPopoverView: View {
     let store: AppAudioStore
-    @Environment(\.openWindow) private var openWindow
+    let loginItem: LoginItem
+    let openRoom: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -27,11 +28,9 @@ struct MixerPopoverView: View {
                     .foregroundStyle(.secondary)
             }
             HStack {
-                Button("Комната") {
-                    openWindow(id: RoomWindowView.windowID)
-                    NSApplication.shared.activate()
-                }
+                Button("Комната", action: openRoom)
                 Spacer()
+                SettingsMenu(loginItem: loginItem)
                 Button("Выйти") {
                     NSApplication.shared.terminate(nil)
                 }
@@ -44,8 +43,6 @@ struct MixerPopoverView: View {
         .padding()
         .frame(width: 320, alignment: .leading)
         .animation(.default, value: store.sources.map(\.id))
-        .onAppear { store.setMetering(true) }
-        .onDisappear { store.setMetering(false) }
     }
 }
 
