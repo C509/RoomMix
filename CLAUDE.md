@@ -54,7 +54,7 @@ Menu bar-приложение для macOS 27: громкость по прил�
   - В zsh вызывать `/usr/bin/log`, `log` - встроенная команда.
 - [ ] 8 Редизайн (SPEC §5.1)
   - [x] 8a Компоновка (чеклист проверен 03.12): окно - NavigationSplitView (микшер | план | инспектор) + SwiftUI-toolbar через `sceneBridgingOptions`; «Сбросить положение монитора», «Громкость 100 %», «Поверх других окон», метеринг по клиентам (поповер / окно). Колесо: источник под курсором, над пустым планом - выделенный.
-  - [ ] 8b Помещение ползунками «Размер» / «Эхо» (Эйринг, корзины заводского reverb)
+  - [x] 8b Помещение ползунками «Размер» / «Эхо» (чеклист проверен 03.12): V = 20·250^s, ᾱ = 0.9·(0.05/0.9)^e, RT60 по Эйрингу; уровень reverb и `reverbBlend` - плавно (`RoomAcousticsSmoother`), заводской пресет («корзина», RT60 замерены, тест `FactoryReverbTests`) и полка хвоста - по отпусканию под `dipRoom`; пресеты - стартовые точки; `SavedState` v2 + миграция `roomPreset`. «Фон» при выключении возвращает источник на прежнее место (`positionBeforeBackground`, в настройках и сценах).
   - [ ] 8c Внешний вид: Liquid Glass, типографика
 
 ## Известные подводные камни
@@ -78,4 +78,6 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - Персональный HRTF: в AVFAudio для macOS публичного API нет (PHASE `RenderingMode.client` - только visionOS). Только entitlement.
 - Приложение перезапустило свой аудиопоток (Safari при смене режима Spatial Audio) - tap может навсегда «оглохнуть»: IOProc идёт, в буферах нули. Лечит только новый tap; детектор - счётчик `audibleFrames` кольца.
 - `listenerAngularOrientation`: yaw > 0 - поворот слушателя вправо; у CoreMotion yaw > 0 - влево (`HeadPose`, тест `listenerYawSign`).
+- Фильтр reverb Environment (`reverbParameters.filterParameters`: gain, frequency) AUSpatialMixer меняет без сглаживания: любое изменение, даже 0,1 дБ, - щелчок. Только скачком под `dipRoom`. `reverbParameters.level` и `reverbBlend` сглаживаются самим движком. Покрыто `SpatialEngineRoomTests.roomSlidersDoNotClick`.
+- `AVAudioPlayerNode.play()` устарел в macOS 27 - `playAudio()` с `throws`.
 - SwiftUI `.position(...)` растягивает вид на всего родителя: модификаторы после него (`onHover`, `help`, жесты) ловят курсор по всему канвасу. `.position` - последним (`SourceBadge`).

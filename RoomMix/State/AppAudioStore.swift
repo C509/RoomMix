@@ -32,17 +32,9 @@ final class AppAudioStore {
     private(set) var engineInfo: SpatialEngine.DebugInfo?
     /// Выход - наушники: только тогда доступен режим "Комната".
     private(set) var isHeadphones = false
-    /// Помещение комнаты: reverb и критическое расстояние (от него зависит место "Фона").
-    var roomPreset: RoomPreset = .default {
-        didSet {
-            guard roomPreset != oldValue else { return }
-            // Заводской reverb и reverbBlend меняются скачком - под провалом громкости комнаты.
-            // Пресет читается в момент применения: при быстрой смене побеждает последний.
-            dipRoom { $0.engine.setRoomPreset($0.roomPreset) }
-            replaceBackgroundSources()
-            scheduleSave()
-        }
-    }
+    /// Помещение комнаты (ползунки «Размер» / «Эхо»): reverb и критическое расстояние (от него - место "Фона").
+    /// Менять через `adjustRoom` (живьём, со сглаживанием) или `selectRoom` (скачком, под провалом gain).
+    private(set) var room: RoomAcoustics = .default
 
     /// Привязка сцены. "К экрану" работает, только пока есть данные о голове.
     var sceneAnchor: SceneAnchor = .screen {
@@ -72,6 +64,11 @@ final class AppAudioStore {
     @ObservationIgnored private let resolver = ProcessInfoResolver()
     @ObservationIgnored private let engine: SpatialEngine
     @ObservationIgnored private let smoother: PositionSmoother
+    @ObservationIgnored private let roomSmoother: RoomAcousticsSmoother
+    /// Отложенный выбор заводского reverb после движения ползунка (клавиатура и VoiceOver не сообщают конец жеста).
+    @ObservationIgnored private var roomCommitTask: Task<Void, Never>?
+    /// Ползунок помещения держат мышью (`beginRoomEdit` … `commitRoom`).
+    @ObservationIgnored private var isEditingRoom = false
     @ObservationIgnored private var debugElapsed: Float = 0
     @ObservationIgnored private var terminateObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var isRunning = false
@@ -98,12 +95,15 @@ final class AppAudioStore {
     private static let meterInterval: TimeInterval = 1.0 / 30
     /// Ramp gain к нулю перед сменой устройства (рендер доходит до ~95 % за 12 мс).
     static let rebindFade: Duration = .milliseconds(20)
+    /// Столько без изменений ползунка помещения - и жест считается законченным.
+    static let roomCommitDelay: Duration = .milliseconds(400)
 
     init(persistence: PersistenceStore = PersistenceStore(url: PersistenceStore.defaultURL)) {
         self.persistence = persistence
         let engine = SpatialEngine()
         self.engine = engine
         smoother = PositionSmoother { id, position in engine.setPosition(id: id, position) }
+        roomSmoother = RoomAcousticsSmoother(initial: engine.acoustics) { engine.setRoomAcoustics($0) }
         headTracker.onOrientation = { [weak self] head in
             guard let self, compensatesManually else { return }
             engine.setListenerOrientation(HeadPose.listenerOrientation(head))
@@ -157,6 +157,8 @@ final class AppAudioStore {
         watchdogTimer = nil
         rebindTask?.cancel()
         rebindTask = nil
+        roomCommitTask?.cancel()
+        roomCommitTask = nil
         monitor.stop()
         monitor.onChange = nil
         headTracker.stop()
@@ -187,13 +189,81 @@ final class AppAudioStore {
     }
 
     /// Пресет "Фон": источник уходит за критическое расстояние, назад-вбок (SPEC §2.3),
-    /// включается компрессор. Выключение оставляет источник на месте - его можно перетащить.
+    /// включается компрессор. Выключение возвращает источник туда, где он стоял до "Фона" (плавно).
     func setBackground(_ isBackground: Bool, for channel: MixerChannel) {
+        guard isBackground != channel.isBackground else { return }
         if isBackground {
+            channel.positionBeforeBackground = channel.position
             let others = channels.values.filter { $0 !== channel && $0.isBackground }.count
             channel.position = backgroundPosition(index: others)
+        } else {
+            if let previous = channel.positionBeforeBackground { channel.position = previous }
+            channel.positionBeforeBackground = nil
         }
         channel.isBackground = isBackground
+    }
+
+    // MARK: - Помещение
+
+    /// Ползунок двигается: уровень и фильтр reverb, `reverbBlend` и место "Фона" - живьём и плавно.
+    /// Заводской reverb (скачок) выбирается по окончании жеста: `commitRoom()` или через `roomCommitDelay`.
+    func adjustRoom(_ acoustics: RoomAcoustics) {
+        guard acoustics != room else { return }
+        room = acoustics
+        roomSmoother.move(to: acoustics)
+        replaceBackgroundSources()
+        scheduleSave()
+        roomCommitTask?.cancel()
+        // Пока ползунок держат мышью, пауза - не конец жеста: коммит по отпусканию.
+        guard !isEditingRoom else { return }
+        roomCommitTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.roomCommitDelay)
+            guard !Task.isCancelled else { return }
+            self?.commitRoom()
+        }
+    }
+
+    /// Ползунок взяли мышью: до отпускания (`commitRoom`) заводской reverb и полка хвоста не меняются.
+    func beginRoomEdit() {
+        isEditingRoom = true
+        roomCommitTask?.cancel()
+        roomCommitTask = nil
+    }
+
+    /// Жест закончен: ближайший заводской reverb с гистерезисом и полка хвоста.
+    /// Если что-то из них сменилось - скачком под провалом громкости комнаты.
+    func commitRoom() {
+        isEditingRoom = false
+        roomCommitTask?.cancel()
+        roomCommitTask = nil
+        guard ReverbCharacter.nearest(to: room, current: engine.reverbCharacter) != engine.reverbCharacter
+            || room.reverbHighShelfGain != engine.reverbShelfGain else { return }
+        // Помещение читается в момент применения: при быстрой смене побеждает последнее.
+        dipRoom { store in
+            store.engine.setReverbCharacter(
+                ReverbCharacter.nearest(to: store.room, current: store.engine.reverbCharacter),
+                shelfGain: store.room.reverbHighShelfGain
+            )
+        }
+    }
+
+    /// Пресет, сцена, восстановление: всё сразу, скачком под провалом громкости комнаты.
+    /// Корзина - без гистерезиса, чтобы пресет звучал одинаково независимо от истории.
+    func selectRoom(_ acoustics: RoomAcoustics) {
+        isEditingRoom = false
+        roomCommitTask?.cancel()
+        roomCommitTask = nil
+        if acoustics != room {
+            room = acoustics
+            replaceBackgroundSources()
+            scheduleSave()
+        }
+        dipRoom { store in
+            store.roomSmoother.jump(to: store.room)
+            store.engine.setReverbCharacter(
+                ReverbCharacter.nearest(to: store.room, current: nil), shelfGain: store.room.reverbHighShelfGain
+            )
+        }
     }
 
     // MARK: - Сцены
@@ -202,7 +272,7 @@ final class AppAudioStore {
     func saveScene(named rawName: String) {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let scene = RoomScene.capture(name: name, roomPreset: roomPreset, channels: savedChannels)
+        let scene = RoomScene.capture(name: name, room: room, channels: savedChannels)
         var next = scenes.filter { $0.name != name }
         next.append(scene)
         scenes = next.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -213,7 +283,7 @@ final class AppAudioStore {
     /// ветки переключаются без щелчка (`MixerChannel.syncEngine`). Незвучащим приложениям сцена
     /// применится при их появлении.
     func loadScene(_ scene: RoomScene) {
-        roomPreset = scene.roomPreset
+        selectRoom(scene.room)
         let next = scene.apply(to: savedChannels)
         savedChannels = next
         for (bundleID, channel) in channels {
@@ -249,7 +319,7 @@ final class AppAudioStore {
 
     private func backgroundPosition(index: Int) -> RoomPosition {
         let distance = AcousticsModel.backgroundDistance(
-            criticalDistance: roomPreset.criticalDistance, limit: RoomGeometry.maxDistance
+            criticalDistance: room.criticalDistance, limit: RoomGeometry.maxDistance
         )
         let p = AcousticsModel.position(distance: distance, azimuthDegrees: AcousticsModel.backgroundAzimuth(index: index))
         return RoomPosition(x: p.x, y: p.y, z: p.z)
@@ -406,7 +476,7 @@ final class AppAudioStore {
         let state = persistence.load()
         savedChannels = state.channels
         scenes = state.scenes
-        roomPreset = state.roomPreset
+        selectRoom(state.room)
         sceneAnchor = state.sceneAnchor
         roomWindowOnTop = state.roomWindowOnTop
     }
@@ -414,7 +484,7 @@ final class AppAudioStore {
     private func currentState() -> SavedState {
         var state = SavedState()
         state.channels = savedChannels
-        state.roomPreset = roomPreset
+        state.room = room
         state.sceneAnchor = sceneAnchor
         state.scenes = scenes
         state.roomWindowOnTop = roomWindowOnTop

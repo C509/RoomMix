@@ -65,7 +65,14 @@ final class SpatialEngine {
     /// Создаётся при первом источнике в комнате и дальше живёт с движком.
     private var environment: AVAudioEnvironmentNode?
     private var sources: [String: Source] = [:]
-    private(set) var roomPreset: RoomPreset = .default
+    /// Помещение (сглаженное `RoomAcousticsSmoother`): уровень и фильтр reverb, r_c для `reverbBlend`.
+    private(set) var acoustics: RoomAcoustics = .default
+    /// Кэш `acoustics.criticalDistance` - `applyDistance` зовётся на каждом тике сглаживания позиций.
+    private var criticalDistance: Float = RoomAcoustics.default.criticalDistance
+    /// Заводской reverb (длина хвоста). Меняется только скачком - под провалом gain у вызывающего.
+    private(set) var reverbCharacter: ReverbCharacter = .nearest(to: .default, current: nil)
+    /// Усиление high-shelf хвоста, дБ. Как и пресет - только скачком.
+    private(set) var reverbShelfGain: Float = RoomAcoustics.default.reverbHighShelfGain
     private var device: AudioObject?
     /// IO-буфер, выбранный для текущего выхода; его же просят aggregate'ы (общий ритм писателя и читателя).
     private(set) var ioBufferFrames: UInt32 = SpatialEngine.preferredBufferFrames
@@ -187,12 +194,27 @@ final class SpatialEngine {
         applyDistance(source)
     }
 
-    /// Пресет помещения: reverb Environment + пересчёт удалённости всех источников.
-    func setRoomPreset(_ preset: RoomPreset) {
-        guard preset != roomPreset else { return }
-        roomPreset = preset
-        if let environment { Self.configureReverb(environment, preset: preset) }
+    /// Помещение, плавная часть: уровень reverb, r_c -> `reverbBlend` всех источников.
+    /// Вызывается на каждом тике `RoomAcousticsSmoother` - шаги маленькие, без провала gain.
+    func setRoomAcoustics(_ acoustics: RoomAcoustics) {
+        guard acoustics != self.acoustics else { return }
+        self.acoustics = acoustics
+        criticalDistance = acoustics.criticalDistance
+        if let environment { applyRoomLevels(environment) }
         for source in sources.values { applyDistance(source) }
+    }
+
+    /// Заводской пресет reverb (длина и характер хвоста). Скачок - вызывающий глушит комнату (`dipRoom`).
+    /// Полка хвоста (`shelfGain`, дБ) - тоже только здесь: фильтр reverb меняется без сглаживания.
+    func setReverbCharacter(_ character: ReverbCharacter, shelfGain: Float) {
+        if character != reverbCharacter {
+            reverbCharacter = character
+            reverbShelfGain = shelfGain
+            if let environment { configureReverb(environment) }
+        } else if shelfGain != reverbShelfGain {
+            reverbShelfGain = shelfGain
+            environment?.reverbParameters.filterParameters.gain = shelfGain
+        }
     }
 
     /// Ориентация слушателя, градусы AVAudio3D. Сглаживание - на стороне вызывающего (`HeadTracker`).
@@ -293,18 +315,29 @@ final class SpatialEngine {
         return unit
     }
 
-    private static func configureReverb(_ environment: AVAudioEnvironmentNode, preset: RoomPreset) {
+    /// Заводской пресет + фильтр хвоста (тип и частота - один раз, дальше меняется только gain) + уровни.
+    private func configureReverb(_ environment: AVAudioEnvironmentNode) {
         let reverb = environment.reverbParameters
-        reverb.loadFactoryReverbPreset(preset.reverbPreset)
-        reverb.level = preset.reverbLevel
+        reverb.loadFactoryReverbPreset(reverbCharacter.factoryPreset)
+        let filter = reverb.filterParameters
+        filter.filterType = .highShelf
+        filter.frequency = AcousticsModel.reverbShelfFrequency
+        filter.bypass = false
+        filter.gain = reverbShelfGain
         reverb.enable = true
+        applyRoomLevels(environment)
+    }
+
+    /// То, что меняется плавно (AUSpatialMixer сам сглаживает уровень reverb). Фильтр хвоста сюда нельзя.
+    private func applyRoomLevels(_ environment: AVAudioEnvironmentNode) {
+        environment.reverbParameters.level = acoustics.reverbLevel
     }
 
     /// LPF и reverbBlend по расстоянию и критическому расстоянию текущего помещения.
     private func applyDistance(_ source: Source) {
         source.lowPass.bands[0].frequency = AcousticsModel.lowPassCutoff(distance: source.distance)
         source.point.reverbBlend = AcousticsModel.reverbBlend(
-            distance: source.distance, criticalDistance: roomPreset.criticalDistance
+            distance: source.distance, criticalDistance: criticalDistance
         )
     }
 
@@ -367,7 +400,7 @@ final class SpatialEngine {
         attenuation.referenceDistance = AcousticsModel.referenceDistance
         attenuation.maximumDistance = AcousticsModel.maximumDistance
         attenuation.rolloffFactor = 1
-        Self.configureReverb(node, preset: roomPreset)
+        configureReverb(node)
         engine.attach(node)
         try engine.connectNode(node, to: engine.mainMixerNode, format: format)
         environment = node

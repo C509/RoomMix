@@ -26,6 +26,8 @@ final class MixerChannel: Identifiable {
     var prefersRoom = false { didSet { if prefersRoom != oldValue { syncEngine(); settingsChanged() } } }
     /// Пресет источника "Фон": компрессор в ветке комнаты. Позицию ставит `AppAudioStore`.
     var isBackground = false { didSet { if isBackground != oldValue { syncEngine(); settingsChanged() } } }
+    /// Где источник стоял до включения "Фона". Пишет `AppAudioStore`.
+    var positionBeforeBackground: RoomPosition? { didSet { if positionBeforeBackground != oldValue { settingsChanged() } } }
     /// Препятствие между источником и слушателем.
     var barrier: AcousticsModel.Barrier = .none { didSet { if barrier != oldValue { syncEngine(); settingsChanged() } } }
     /// Позиция в комнате (метры, AVAudio3D). `nil` - ещё не размещался; ставит `AppAudioStore`.
@@ -87,6 +89,7 @@ final class MixerChannel: Identifiable {
             prefersRoom = settings.prefersRoom
             position = settings.position
             isBackground = settings.isBackground
+            positionBeforeBackground = settings.positionBeforeBackground
             barrier = settings.barrier
         }
     }
@@ -95,7 +98,7 @@ final class MixerChannel: Identifiable {
     var settings: ChannelSettings {
         ChannelSettings(
             volume: volume, isMuted: isMuted, prefersRoom: prefersRoom, position: position,
-            isBackground: isBackground, barrier: barrier
+            isBackground: isBackground, positionBeforeBackground: positionBeforeBackground, barrier: barrier
         )
     }
 
@@ -103,6 +106,7 @@ final class MixerChannel: Identifiable {
     func applyRoom(_ settings: ChannelSettings) {
         position = settings.position
         isBackground = settings.isBackground
+        positionBeforeBackground = settings.positionBeforeBackground
         barrier = settings.barrier
         prefersRoom = settings.prefersRoom
     }
