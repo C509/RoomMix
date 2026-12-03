@@ -21,6 +21,7 @@ struct PersistenceTests {
         state.roomPreset = .hall
         state.sceneAnchor = .head
         state.scenes = [RoomScene.capture(name: "Работа", roomPreset: .cafe, channels: state.channels)]
+        state.roomWindowOnTop = true
         return state
     }
 
@@ -41,9 +42,20 @@ struct PersistenceTests {
         #expect(state.roomPreset == .default)
         #expect(state.sceneAnchor == .screen)
         #expect(state.scenes.isEmpty)
+        #expect(!state.roomWindowOnTop)
         #expect(state.channels["a"] == ChannelSettings(volume: 0.5))
         // Неизвестное значение - по умолчанию, громкость ограничена 150 %.
         #expect(state.channels["b"] == ChannelSettings(volume: MixerChannel.maxVolume))
+    }
+
+    @Test func unityVolumeMatchesDisplayedPercent() {
+        #expect(MixerChannel.isUnity(1))
+        // Слайдер редко попадает точно в 1: всё, что показывается как 100 %, - уже 100 %.
+        #expect(MixerChannel.isUnity(0.996))
+        #expect(MixerChannel.isUnity(1.004))
+        #expect(!MixerChannel.isUnity(0.99))
+        #expect(!MixerChannel.isUnity(1.01))
+        #expect(!MixerChannel.isUnity(0))
     }
 
     @Test func corruptFileMovedToBackup() throws {

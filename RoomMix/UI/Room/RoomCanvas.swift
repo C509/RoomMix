@@ -2,11 +2,17 @@ import AppKit
 import SwiftUI
 
 /// Вид сверху: кольца 1/2/4/8 м, слушатель в центре (вверх - экран), источники-иконки.
-/// Колесо мыши над иконкой меняет её высоту.
+/// Колесо мыши меняет высоту источника под курсором, а над пустым местом плана - выделенного.
 struct RoomCanvas: View {
     let store: AppAudioStore
+    /// Выделенный источник (bundle ID), общий с микшером и инспектором.
+    let selectedID: String?
+    let onSelect: (String) -> Void
 
     @State private var hoveredID: String?
+    /// Курсор над планом: только тогда колесо без иконки под курсором достаётся выделенному источнику
+    /// (монитор событий общий на окно - прокрутка списка микшера не должна менять высоту).
+    @State private var isPointerInside = false
     @State private var scrollMonitor: Any?
     /// Накопитель для трекпада: он шлёт много мелких дельт.
     @State private var scrollAccumulator: CGFloat = 0
@@ -37,6 +43,8 @@ struct RoomCanvas: View {
                             channel: channel,
                             center: center,
                             outer: outer,
+                            isSelected: source.id == selectedID,
+                            onSelect: { onSelect(source.id) },
                             onHover: { hovering in
                                 if hovering { hoveredID = source.id } else if hoveredID == source.id { hoveredID = nil }
                             },
@@ -48,6 +56,7 @@ struct RoomCanvas: View {
             }
             .coordinateSpace(.named(Self.coordinateSpace))
         }
+        .onHover { isPointerInside = $0 }
         .onAppear(perform: installScrollMonitor)
         .onDisappear(perform: removeScrollMonitor)
     }
@@ -85,8 +94,8 @@ struct RoomCanvas: View {
 
     /// `true` - событие съедено.
     private func handleScroll(deltaY: CGFloat, precise: Bool) -> Bool {
-        guard let hoveredID,
-              let source = store.roomSources.first(where: { $0.id == hoveredID }),
+        guard let targetID = hoveredID ?? (isPointerInside ? selectedID : nil),
+              let source = store.roomSources.first(where: { $0.id == targetID }),
               let channel = store.channel(for: source),
               let position = channel.position else { return false }
         let steps: Int

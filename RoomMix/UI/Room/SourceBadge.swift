@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Источник в комнате: круглая иконка приложения. Перетаскивание - положение, двойной клик - обратно в микшер,
+/// Источник в комнате: круглая иконка приложения. Клик выделяет, перетаскивание - положение, двойной клик - обратно в микшер,
 /// контекстное меню - "Фон" и препятствие. Фоновый источник чуть прозрачнее.
 /// Высота видна масштабом и тенью (выше - крупнее, тень дальше) и подписью.
 struct SourceBadge: View {
@@ -8,6 +8,8 @@ struct SourceBadge: View {
     let channel: MixerChannel
     let center: CGPoint
     let outer: CGFloat
+    let isSelected: Bool
+    let onSelect: () -> Void
     let onHover: (Bool) -> Void
     let onReturnToMixer: () -> Void
     let onBackground: (Bool) -> Void
@@ -27,6 +29,11 @@ struct SourceBadge: View {
                 .frame(width: Self.size, height: Self.size)
                 .clipShape(.circle)
                 .background(.thinMaterial, in: .circle)
+                .overlay {
+                    if isSelected {
+                        Circle().stroke(.tint, lineWidth: 2).padding(-3)
+                    }
+                }
                 .shadow(color: .black.opacity(0.25), radius: 2 + 3 * max(0, lift), y: 1 + 4 * max(0, lift))
                 .scaleEffect(1 + 0.2 * lift)
                 .opacity(channel.isMuted ? 0.5 : (channel.isBackground ? 0.7 : 1))
@@ -37,9 +44,10 @@ struct SourceBadge: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .position(x: center.x + offset.width, y: center.y + offset.height)
         .onHover(perform: onHover)
         .onTapGesture(count: 2, perform: onReturnToMixer)
+        // Одиночный клик не ждёт, пока система решит, что это не двойной.
+        .simultaneousGesture(TapGesture().onEnded(onSelect))
         .contextMenu {
             Toggle("Фон", isOn: Binding(get: { channel.isBackground }, set: { onBackground($0) }))
             Picker("Препятствие", selection: Binding(get: { channel.barrier }, set: { channel.barrier = $0 })) {
@@ -54,6 +62,7 @@ struct SourceBadge: View {
             DragGesture(minimumDistance: 1, coordinateSpace: .named(RoomCanvas.coordinateSpace))
                 .onChanged { value in
                     // От положения иконки в начале жеста, а не от курсора: иконка не прыгает под палец.
+                    if dragStart == nil { onSelect() }
                     let start = dragStart ?? offset
                     dragStart = start
                     let drag = CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height)
@@ -65,7 +74,12 @@ struct SourceBadge: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(source.name)
         .accessibilityValue(String(format: "%.1f м", position.horizontalDistance))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction(.default, onSelect)
         .accessibilityAction(named: "Вернуть в микшер", onReturnToMixer)
+        // Последним: `.position` растягивает вид на весь канвас, и модификаторы после него (hover, подсказка)
+        // ловили бы курсор по всему плану - колесо доставалось верхней иконке, а не той, что под курсором.
+        .position(x: center.x + offset.width, y: center.y + offset.height)
     }
 
     private func heightLabel(_ y: Float) -> String {

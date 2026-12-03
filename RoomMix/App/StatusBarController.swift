@@ -49,7 +49,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     func popoverWillShow(_ notification: Notification) {
         loginItem.refresh()
-        store.setMetering(true)
+        store.setMetering(true, for: .popover)
     }
 
     func popoverDidShow(_ notification: Notification) {
@@ -57,7 +57,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
-        store.setMetering(false)
+        store.setMetering(false, for: .popover)
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         activationObserver = nil
     }

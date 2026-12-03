@@ -45,6 +45,8 @@ struct SavedState: Codable, Equatable, Sendable {
     var roomPreset: RoomPreset = .default
     var sceneAnchor: SceneAnchor = .screen
     var scenes: [RoomScene] = []
+    /// Окно "Комната" поверх других окон.
+    var roomWindowOnTop = false
 
     init() {}
 
@@ -55,6 +57,7 @@ struct SavedState: Codable, Equatable, Sendable {
         roomPreset = (try? c.decodeIfPresent(RoomPreset.self, forKey: .roomPreset)).flatMap { $0 } ?? .default
         sceneAnchor = (try? c.decodeIfPresent(SceneAnchor.self, forKey: .sceneAnchor)).flatMap { $0 } ?? .screen
         scenes = (try? c.decodeIfPresent([RoomScene].self, forKey: .scenes)).flatMap { $0 } ?? []
+        roomWindowOnTop = (try? c.decodeIfPresent(Bool.self, forKey: .roomWindowOnTop)).flatMap { $0 } ?? false
     }
 }
 
