@@ -278,7 +278,7 @@ final class AppAudioStore {
 
     /// Сохранить текущую расстановку комнаты. Сцена с тем же именем заменяется.
     func saveScene(named rawName: String) {
-        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = RoomScene.normalizedName(rawName)
         guard !name.isEmpty else { return }
         let scene = RoomScene.capture(name: name, room: room, channels: savedChannels)
         var next = scenes.filter { $0.name != name }
