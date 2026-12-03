@@ -55,7 +55,8 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - [ ] 8 Редизайн (SPEC §5.1)
   - [x] 8a Компоновка (чеклист проверен 03.12): окно - NavigationSplitView (микшер | план | инспектор) + SwiftUI-toolbar через `sceneBridgingOptions`; «Сбросить положение монитора», «Громкость 100 %», «Поверх других окон», метеринг по клиентам (поповер / окно). Колесо: источник под курсором, над пустым планом - выделенный.
   - [x] 8b Помещение ползунками «Размер» / «Эхо» (чеклист проверен 03.12): V = 20·250^s, ᾱ = 0.9·(0.05/0.9)^e, RT60 по Эйрингу; уровень reverb и `reverbBlend` - плавно (`RoomAcousticsSmoother`), заводской пресет («корзина», RT60 замерены, тест `FactoryReverbTests`) и полка хвоста - по отпусканию под `dipRoom`; пресеты - стартовые точки; `SavedState` v2 + миграция `roomPreset`. «Фон» при выключении возвращает источник на прежнее место (`positionBeforeBackground`, в настройках и сценах).
-  - [ ] 8c Внешний вид: Liquid Glass, типографика
+  - [x] 8c Окно: квадратный канвас + боковая панель (чеклист проверен 03.12): панель - `.inspector` фиксированной ширины 260 pt (источники / выбранный источник / помещение), toolbar разделён по колонкам (над планом - «Сбросить положение головы» ⌘0 и привязка, над панелью - сцены и «поверх окон»); своё выделение строки (системная заливка = цвет ползунка); перетаскивание строки на план; окно 780×520, минимум 640×460 через `sizingOptions = [.minSize]`.
+  - [ ] 8d Внешний вид: Liquid Glass, типографика
 
 ## Известные подводные камни
 - После смены выходного устройства старый `AVAudioEnvironmentNode` перестаёт опрашивать новые входы (колонки -> AirPods: комната молчит, overflow растёт). Environment пересоздаётся в `SpatialEngine.setOutputDevice` (`resetEnvironmentIfIdle`). Пересоздание одного канала это не лечит - watchdog пересобирает движок целиком, после 2 неудач за 30 с источник уходит в стерео (`roomFailed`).
@@ -80,4 +81,7 @@ Menu bar-приложение для macOS 27: громкость по прил�
 - `listenerAngularOrientation`: yaw > 0 - поворот слушателя вправо; у CoreMotion yaw > 0 - влево (`HeadPose`, тест `listenerYawSign`).
 - Фильтр reverb Environment (`reverbParameters.filterParameters`: gain, frequency) AUSpatialMixer меняет без сглаживания: любое изменение, даже 0,1 дБ, - щелчок. Только скачком под `dipRoom`. `reverbParameters.level` и `reverbBlend` сглаживаются самим движком. Покрыто `SpatialEngineRoomTests.roomSlidersDoNotClick`.
 - `AVAudioPlayerNode.play()` устарел в macOS 27 - `playAudio()` с `throws`.
+- Боковая колонка окна - только `.inspector`: своя колонка в `HStack` не видна toolbar'у, его кнопки раскладываются по всей ширине и пересекают линию раздела. Кнопки из `.toolbar` внутри инспектора встают над ним.
+- Окно `NSHostingController` с `sizingOptions = []` игнорирует `contentMinSize` - сжимается до кнопок светофора. Минимум - `.frame(minWidth:minHeight:)` в SwiftUI + `sizingOptions = [.minSize]`.
+- `String(format: "%g", locale: ru_RU)` теряет ведущий ноль («+,25»). Для чисел в подписях - `FormatStyle`.
 - SwiftUI `.position(...)` растягивает вид на всего родителя: модификаторы после него (`onHover`, `help`, жесты) ловят курсор по всему канвасу. `.position` - последним (`SourceBadge`).

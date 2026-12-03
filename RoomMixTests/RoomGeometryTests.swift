@@ -114,3 +114,36 @@ struct OutputKindTests {
         #expect(fourCC(OutputKind.headphonesDataSource) == "hdpn")
     }
 }
+
+/// Подписи выбранного источника и помещения в боковой панели окна.
+struct RoomLabelTests {
+    @Test func directions() {
+        #expect(RoomGeometry.directionLabel(.front) == "прямо")
+        #expect(RoomGeometry.directionLabel(RoomPosition(x: 0, y: 0, z: 3)) == "сзади")
+        #expect(RoomGeometry.directionLabel(RoomPosition(x: 2, y: 0, z: 0)) == "90° справа")
+        #expect(RoomGeometry.directionLabel(RoomPosition(x: -1, y: 0, z: -1)) == "45° слева")
+        // initialPosition(0) - −30°.
+        #expect(RoomGeometry.directionLabel(RoomGeometry.initialPosition(index: 0)) == "30° слева")
+        // Шаг 5°: 32° -> 30°.
+        let angle = Float(32) * .pi / 180
+        #expect(RoomGeometry.directionLabel(RoomPosition(x: sin(angle), y: 0, z: -cos(angle))) == "30° справа")
+        #expect(RoomGeometry.directionLabel(RoomPosition(x: 0, y: 1, z: 0)) == "прямо", "над головой")
+    }
+
+    @Test func distanceAndHeight() {
+        #expect(RoomGeometry.distanceLabel(RoomPosition(x: 0, y: 1, z: -2)) == "2,0 м", "по горизонтали")
+        #expect(RoomGeometry.heightLabel(0) == "на уровне ушей")
+        #expect(RoomGeometry.heightLabel(0.25) == "+0,25 м")
+        #expect(RoomGeometry.heightLabel(-1.5) == "-1,5 м")
+    }
+
+    @Test func roomSummary() {
+        let cafe = RoomPreset.cafe.acoustics
+        #expect(cafe.volumeText == "≈ 300 м³")
+        #expect(cafe.rt60Text == "0,9 с")
+        #expect(cafe.directSoundText == "до 1,0 м")
+        #expect(RoomAcoustics.volumeLabel(29.6) == "30")
+        #expect(RoomAcoustics.volumeLabel(316) == "320")
+        #expect(RoomAcoustics.volumeLabel(4_987) == "5000")
+    }
+}

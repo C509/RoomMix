@@ -27,11 +27,9 @@ struct SceneMenu: View {
                 }
             }
         } label: {
-            Image(systemName: "square.stack.3d.up")
+            // Подпись нужна toolbar'у в режиме "значок и текст"; стиль меню выбирает сам toolbar.
+            Label("Сцены", systemImage: "square.stack.3d.up")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
         .help("Сцены: сохранить или загрузить расстановку")
         .accessibilityLabel("Сцены")
         .alert("Сохранить сцену", isPresented: $isNaming) {

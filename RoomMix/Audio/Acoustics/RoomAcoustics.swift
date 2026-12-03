@@ -33,3 +33,23 @@ struct RoomAcoustics: Equatable, Codable, Sendable {
 
     private static func unit(_ value: Float) -> Float { min(max(value, 0), 1) }
 }
+
+/// Подписи характеристик под ползунками (боковая панель окна).
+extension RoomAcoustics {
+    /// "≈ 300 м³".
+    var volumeText: String { "≈ \(Self.volumeLabel(volume)) м³" }
+    /// "0,9 с".
+    var rt60Text: String { Self.decimal(rt60) + " с" }
+    /// Критическое расстояние: "до 1,0 м".
+    var directSoundText: String { "до " + Self.decimal(criticalDistance) + " м" }
+
+    private static func decimal(_ value: Float) -> String {
+        value.formatted(.number.precision(.fractionLength(1)).locale(RoomGeometry.labelLocale))
+    }
+
+    /// 30, 300, 5000 - без лишней точности.
+    static func volumeLabel(_ volume: Float) -> String {
+        let step: Float = volume < 100 ? 1 : (volume < 1_000 ? 10 : 100)
+        return String(Int((volume / step).rounded() * step))
+    }
+}

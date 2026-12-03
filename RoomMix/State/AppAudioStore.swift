@@ -176,9 +176,13 @@ final class AppAudioStore {
     func channel(for source: AudioSource) -> MixerChannel? { channels[source.id] }
 
     /// Переключить источник Микшер / Комната. При первом входе в комнату источник ставится
-    /// на свободный азимут, дальше помнит своё место.
-    func setRoom(_ inRoom: Bool, for channel: MixerChannel) {
-        if inRoom, channel.position == nil {
+    /// на свободный азимут, дальше помнит своё место. `position` - явная точка (строку отпустили на плане);
+    /// высота при этом остаётся прежней.
+    func setRoom(_ inRoom: Bool, for channel: MixerChannel, at position: RoomPosition? = nil) {
+        if inRoom, var position {
+            position.y = channel.position?.y ?? 0
+            channel.position = position
+        } else if inRoom, channel.position == nil {
             let placed = channels.values.filter { $0.position != nil }.count
             channel.position = RoomGeometry.initialPosition(index: placed)
         }

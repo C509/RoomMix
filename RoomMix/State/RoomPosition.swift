@@ -76,6 +76,40 @@ enum RoomGeometry {
         return clampHeight((base + Float(steps)) * heightStep)
     }
 
+    // MARK: - Подписи
+
+    /// Числа в подписях - по-русски, с запятой (интерфейс только русский).
+    static let labelLocale = Locale(identifier: "ru_RU")
+
+    /// Азимут на виде сверху, градусы по часовой от "вперёд": −180…180, плюс - справа.
+    static func azimuthDegrees(of position: RoomPosition) -> Float {
+        atan2(position.x, -position.z) * 180 / .pi
+    }
+
+    /// "2,0 м" - горизонтальное расстояние.
+    static func distanceLabel(_ position: RoomPosition) -> String {
+        String(format: "%.1f м", locale: labelLocale, position.horizontalDistance)
+    }
+
+    /// "прямо", "30° справа", "45° слева", "сзади" - шаг 5°.
+    static func directionLabel(_ position: RoomPosition) -> String {
+        guard position.horizontalDistance > 0 else { return "прямо" }
+        let degrees = (azimuthDegrees(of: position) / 5).rounded() * 5
+        switch abs(degrees) {
+        case 0: return "прямо"
+        case 180: return "сзади"
+        default: return "\(Int(abs(degrees)))° \(degrees > 0 ? "справа" : "слева")"
+        }
+    }
+
+    /// "на уровне ушей", "+0,25 м", "−1,5 м".
+    static func heightLabel(_ height: Float) -> String {
+        guard height != 0 else { return "на уровне ушей" }
+        // Не `%g`: с русской локалью он теряет ведущий ноль ("+,25").
+        let magnitude = abs(height).formatted(.number.precision(.fractionLength(0...2)).locale(labelLocale))
+        return "\(height > 0 ? "+" : "-")\(magnitude) м"
+    }
+
     /// Начальная позиция n-го источника в комнате: 2 м, азимуты −30°, +30°, −60°, +60°, ...
     /// (по часовой от "вперёд"), чтобы иконки не слипались. После ±150° - сзади, затем по кругу.
     static func initialPosition(index: Int) -> RoomPosition {

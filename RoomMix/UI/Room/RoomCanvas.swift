@@ -3,11 +3,14 @@ import SwiftUI
 
 /// Вид сверху: кольца 1/2/4/8 м, слушатель в центре (вверх - экран), источники-иконки.
 /// Колесо мыши меняет высоту источника под курсором, а над пустым местом плана - выделенного.
+/// Строку из боковой панели можно отпустить на плане - источник встанет в эту точку.
 struct RoomCanvas: View {
     let store: AppAudioStore
     /// Выделенный источник (bundle ID), общий с микшером и инспектором.
     let selectedID: String?
     let onSelect: (String) -> Void
+    /// Отпустили строку панели (bundle ID) в точке плана; `false` - не наш источник.
+    let onDrop: (String, RoomPosition) -> Bool
 
     @State private var hoveredID: String?
     /// Курсор над планом: только тогда колесо без иконки под курсором достаётся выделенному источнику
@@ -16,10 +19,13 @@ struct RoomCanvas: View {
     @State private var scrollMonitor: Any?
     /// Накопитель для трекпада: он шлёт много мелких дельт.
     @State private var scrollAccumulator: CGFloat = 0
+    /// Над планом тащат строку - кольца подсвечиваются.
+    @State private var isDropTargeted = false
 
     static let coordinateSpace = "room"
-    /// Отступ от края окна до внешнего кольца: иконка на 8 м не обрезается.
-    private static let margin: CGFloat = 30
+    /// Отступ от края плана до внешнего кольца: иконка на 8 м (36 pt, на максимальной высоте ×1,2,
+    /// с рамкой выделения) не обрезается. Больше не нужно - круг комнаты должен занимать почти весь план.
+    private static let margin: CGFloat = 26
     /// Сколько точек прокрутки трекпада = один шаг высоты.
     private static let preciseScrollStep: CGFloat = 12
 
@@ -30,7 +36,7 @@ struct RoomCanvas: View {
             let outer = min(size.width, size.height) / 2 - Self.margin
 
             ZStack {
-                Canvas { context, _ in drawRings(in: &context, center: center, outer: outer) }
+                Canvas { context, _ in drawRings(in: &context, center: center, outer: outer, highlighted: isDropTargeted) }
                     .accessibilityHidden(true)
 
                 ListenerView(store: store)
@@ -55,17 +61,29 @@ struct RoomCanvas: View {
                 }
             }
             .coordinateSpace(.named(Self.coordinateSpace))
+            .contentShape(.rect)
+            .dropDestination(for: String.self) { ids, session in
+                guard let id = ids.first else { return }
+                let offset = CGSize(width: session.location.x - center.x, height: session.location.y - center.y)
+                _ = onDrop(id, RoomGeometry.position(forOffset: offset, outer: outer, height: 0))
+            }
+            .onDropSessionUpdated { session in
+                switch session.phase {
+                case .entering, .active: isDropTargeted = true
+                default: isDropTargeted = false
+                }
+            }
         }
         .onHover { isPointerInside = $0 }
         .onAppear(perform: installScrollMonitor)
         .onDisappear(perform: removeScrollMonitor)
     }
 
-    private func drawRings(in context: inout GraphicsContext, center: CGPoint, outer: CGFloat) {
+    private func drawRings(in context: inout GraphicsContext, center: CGPoint, outer: CGFloat, highlighted: Bool) {
         for meters in RoomGeometry.rings {
             let r = RoomGeometry.radius(forDistance: meters, outer: outer)
             let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
-            context.stroke(Path(ellipseIn: rect), with: .style(.separator), lineWidth: 1)
+            context.stroke(Path(ellipseIn: rect), with: highlighted ? .style(.tint) : .style(.separator), lineWidth: 1)
             let label = Text("\(Int(meters)) м").font(.caption2).foregroundStyle(.tertiary)
             // Подпись справа-сверху под 45°, где её реже закрывают иконки.
             let angle = -CGFloat.pi / 4
