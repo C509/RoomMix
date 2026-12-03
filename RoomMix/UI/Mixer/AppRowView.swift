@@ -2,22 +2,25 @@ import AppKit
 import SwiftUI
 
 /// Строка источника: иконка, имя, процент; mute + слайдер 0-150 %; индикатор уровня.
+/// Один компонент для поповера и боковой панели окна "Комната".
 struct AppRowView: View {
     let source: AudioSource
     @Bindable var channel: MixerChannel
     let isHeadphones: Bool
+    /// Иконку и имя можно перетащить на план комнаты (только в окне, где план есть).
+    var dragsToRoom = false
     let setRoom: (Bool) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(nsImage: AppIconCache.shared.icon(for: source))
-                .resizable()
-                .frame(width: 20, height: 20)
+            icon
+                .modifier(RoomDragHandle(source: source, isEnabled: dragsToRoom))
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(source.name)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .modifier(RoomDragHandle(source: source, isEnabled: dragsToRoom))
                     Spacer(minLength: 4)
                     VolumeResetButton(channel: channel)
                 }
@@ -47,6 +50,34 @@ struct AppRowView: View {
         .contextMenu {
             Button("Громкость 100 %") { channel.volume = 1 }
                 .disabled(MixerChannel.isUnity(channel.volume))
+        }
+    }
+}
+
+extension AppRowView {
+    fileprivate var icon: some View {
+        Image(nsImage: AppIconCache.shared.icon(for: source))
+            .resizable()
+            .frame(width: 20, height: 20)
+    }
+}
+
+/// Ручка перетаскивания строки на план: только иконка и имя - ползунок громкости не должен начинать drag.
+private struct RoomDragHandle: ViewModifier {
+    let source: AudioSource
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .draggable(source.id) {
+                    Image(nsImage: AppIconCache.shared.icon(for: source))
+                        .resizable()
+                        .frame(width: 36, height: 36)
+                }
+                .help("Перетащите на план, чтобы поставить в комнату")
+        } else {
+            content
         }
     }
 }

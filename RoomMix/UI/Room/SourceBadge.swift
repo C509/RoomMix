@@ -38,7 +38,7 @@ struct SourceBadge: View {
                 .scaleEffect(1 + 0.2 * lift)
                 .opacity(channel.isMuted ? 0.5 : (channel.isBackground ? 0.7 : 1))
             if position.y != 0 {
-                Text(heightLabel(position.y))
+                Text(RoomGeometry.heightLabel(position.y))
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -56,6 +56,8 @@ struct SourceBadge: View {
                 Text("За стеной").tag(AcousticsModel.Barrier.wall)
             }
             Divider()
+            Button("Громкость 100 %") { channel.volume = 1 }
+                .disabled(MixerChannel.isUnity(channel.volume))
             Button("Вернуть в микшер", action: onReturnToMixer)
         }
         .gesture(
@@ -70,19 +72,15 @@ struct SourceBadge: View {
                 }
                 .onEnded { _ in dragStart = nil }
         )
-        .help("\(source.name) · \(String(format: "%.1f м", position.horizontalDistance)) · двойной клик - в микшер")
+        .help("\(source.name) · \(RoomGeometry.distanceLabel(position)) · двойной клик - в микшер")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(source.name)
-        .accessibilityValue(String(format: "%.1f м", position.horizontalDistance))
+        .accessibilityValue("\(RoomGeometry.distanceLabel(position)), \(RoomGeometry.directionLabel(position))")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityAction(.default, onSelect)
         .accessibilityAction(named: "Вернуть в микшер", onReturnToMixer)
         // Последним: `.position` растягивает вид на весь канвас, и модификаторы после него (hover, подсказка)
         // ловили бы курсор по всему плану - колесо доставалось верхней иконке, а не той, что под курсором.
         .position(x: center.x + offset.width, y: center.y + offset.height)
-    }
-
-    private func heightLabel(_ y: Float) -> String {
-        String(format: "%+.2g м", y)
     }
 }

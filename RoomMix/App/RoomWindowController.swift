@@ -1,16 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Окно "Комната" - центр управления (микшер, план комнаты, инспектор). AppKit-окно, потому что приложение
+/// Окно "Комната" - центр управления (план комнаты и боковая панель). AppKit-окно, потому что приложение
 /// живёт на `NSStatusItem`, а не на сценах SwiftUI (см. `StatusBarController`); toolbar и заголовок
 /// SwiftUI-содержимого попадают в окно через `sceneBridgingOptions`.
 @MainActor
 final class RoomWindowController: NSObject, NSWindowDelegate {
-    static let defaultSize = NSSize(width: 820, height: 520)
-    static let minimumSize = NSSize(width: 640, height: 420)
+    static let defaultSize = NSSize(width: 780, height: 520)
+    static let minimumSize = NSSize(width: 640, height: 460)
 
     private let store: AppAudioStore
     private var window: NSWindow?
+    private var keyMonitor: Any?
 
     init(store: AppAudioStore) {
         self.store = store
@@ -66,13 +67,40 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         let host = NSHostingController(rootView: content)
         host.sceneBridgingOptions = .all
         // Размер задаёт окно (и autosave), а не идеальный размер SwiftUI-содержимого.
-        host.sizingOptions = []
+        // Минимум окна берётся из SwiftUI (`.frame(minWidth:minHeight:)` в `RoomWindowView`): `contentMinSize`
+        // окна сам по себе не держал - окно сжималось до кнопок светофора. Идеальный размер не навязываем:
+        // размер задаёт окно (и autosave).
+        host.sizingOptions = [.minSize]
         window.contentViewController = host
+        window.contentMinSize = Self.minimumSize
         window.setContentSize(Self.defaultSize)
         window.center()
-        // Новое имя: старый кадр 480×480 от окна этапа 4 не должен восстановиться.
-        window.setFrameAutosaveName("ControlCenter")
+        // Новое имя: кадры прежних компоновок (этап 4, три колонки 8a) не должны восстановиться.
+        window.setFrameAutosaveName("RoomWindow")
         window.level = store.roomWindowOnTop ? .floating : .normal
+        installRecenterShortcut()
         return window
+    }
+
+    /// ⌘0 - "Сбросить положение головы", пока окно активно. `.keyboardShortcut` у кнопки SwiftUI-toolbar,
+    /// проброшенной через `sceneBridgingOptions`, у приложения без главного меню не гарантирован.
+    private func installRecenterShortcut() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // NSEvent не Sendable - в изолированный контекст передаём только значения.
+            let isShortcut = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+                && event.charactersIgnoringModifiers == "0"
+            let windowNumber = event.windowNumber
+            guard isShortcut else { return event }
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let window = self.window, window.isKeyWindow, window.windowNumber == windowNumber else {
+                    return false
+                }
+                let tracker = self.store.headTracker
+                if tracker.isConnected { tracker.recenter() }
+                return true
+            }
+            return handled ? nil : event
+        }
     }
 }
