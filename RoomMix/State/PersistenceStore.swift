@@ -94,6 +94,30 @@ struct RoomScene: Codable, Equatable, Identifiable, Sendable {
         var positionBeforeBackground: RoomPosition? = nil
     }
 
+    /// Название - одна строка не длиннее этого: иначе вставленный текст раздувает диалог и меню «Сцены».
+    static let maxNameLength = 40
+
+    /// Пока название набирают: переводы строк и табуляции -> пробелы, лишнее обрезается. Пробелы
+    /// не схлопываются - иначе нельзя набрать пробел между словами.
+    static func editingName(_ raw: String) -> String {
+        let flat = String(raw.map { $0.isNewline || $0 == "\t" ? " " : $0 })
+        return String(flat.prefix(maxNameLength))
+    }
+
+    /// Название при сохранении: одна строка, пробелы схлопнуты, не длиннее `maxNameLength`.
+    static func normalizedName(_ raw: String) -> String {
+        let words = raw.split { $0.isWhitespace || $0.isNewline }
+        let joined = words.joined(separator: " ")
+        return String(joined.prefix(maxNameLength)).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Подпись в меню. Сцены, сохранённые до ограничения, могут быть длиннее - обрезаются многоточием.
+    var menuTitle: String {
+        let flat = name.split { $0.isWhitespace || $0.isNewline }.joined(separator: " ")
+        guard flat.count > Self.maxNameLength else { return flat }
+        return String(flat.prefix(Self.maxNameLength - 1)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
     var name: String
     var room: RoomAcoustics
     /// По bundle ID - источники, которые в сцене стоят в комнате.

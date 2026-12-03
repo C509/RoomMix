@@ -127,6 +127,31 @@ struct RoomSceneTests {
     private let left = RoomPosition(x: -2, y: 0, z: 0)
     private let behind = RoomPosition(x: 0, y: 1, z: 2)
 
+    @Test func nameIsOneShortLine() {
+        let pasted = "  Этап 9\n\nиз SPEC.md\t§5.2 - «Приложение в системе». Прочитай CLAUDE.md целиком  "
+        let name = RoomScene.normalizedName(pasted)
+        #expect(!name.contains { $0.isNewline || $0 == "\t" })
+        #expect(!name.contains("  "))
+        #expect(name.count <= RoomScene.maxNameLength)
+        #expect(name.hasPrefix("Этап 9 из SPEC.md §5.2"))
+        #expect(name == name.trimmingCharacters(in: .whitespaces))
+        #expect(RoomScene.normalizedName(" \n ").isEmpty)
+    }
+
+    @Test func editingKeepsSpacesButNotLines() {
+        #expect(RoomScene.editingName("Работа ") == "Работа ")
+        #expect(RoomScene.editingName("a\nb") == "a b")
+        #expect(RoomScene.editingName(String(repeating: "x", count: 100)).count == RoomScene.maxNameLength)
+    }
+
+    @Test func longOldNameIsShortenedInMenu() {
+        let old = RoomScene(name: String(repeating: "слово ", count: 20) + "\nконец", room: .default, entries: [:])
+        #expect(old.menuTitle.count <= RoomScene.maxNameLength)
+        #expect(old.menuTitle.hasSuffix("…"))
+        #expect(!old.menuTitle.contains { $0.isNewline })
+        #expect(RoomScene(name: "Работа", room: .default, entries: [:]).menuTitle == "Работа")
+    }
+
     @Test func captureTakesOnlyPlacedRoomSources() {
         let channels: [String: ChannelSettings] = [
             "music": ChannelSettings(prefersRoom: true, position: left, isBackground: true, barrier: .object),

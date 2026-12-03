@@ -1,5 +1,7 @@
 name: RoomMix
 options:
+  # Системные пункты главного меню (Правка, Окно, Скрыть / Выйти) - по-русски.
+  developmentLanguage: ru
   deploymentTarget:
     macOS: "27.0"
   createIntermediateGroups: true

@@ -1,13 +1,16 @@
 import AppKit
 import os
 
-/// Запуск приложения: звук, status item, окно комнаты, хоткей, сигналы.
+/// Запуск приложения: звук, status item, окно комнаты, главное меню, хоткей, сигналы.
 ///
 /// Под юнит-тестами приложение - только хост для тест-бандла: ничего не перехватываем,
-/// не трогаем `state.json`, не регистрируем хоткей.
+/// не трогаем `state.json`, не регистрируем хоткей, не меняем activation policy.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Главное меню (`RoomMixCommands`) строится раньше `applicationDidFinishLaunching`.
+    let commands = AppCommandModel()
     private var store: AppAudioStore?
+    private var loginItem: LoginItem?
     private var statusBar: StatusBarController?
     private var roomWindow: RoomWindowController?
     private var hotKey: GlobalHotKey?
@@ -39,11 +42,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         let store = AppAudioStore()
         store.start()
-        let roomWindow = RoomWindowController(store: store)
-        let statusBar = StatusBarController(store: store, loginItem: LoginItem()) { roomWindow.show() }
+        let loginItem = LoginItem()
+        let roomWindow = RoomWindowController(store: store, presence: AppPresence())
         self.store = store
+        self.loginItem = loginItem
         self.roomWindow = roomWindow
+        let statusBar = StatusBarController(store: store, loginItem: loginItem) { [weak self] in self?.showRoom() }
         self.statusBar = statusBar
+        commands.store = store
+        commands.loginItem = loginItem
+        commands.roomWindow = roomWindow
         signals = TerminationSignals()
         let combo = GlobalHotKey.openPopover
         do {
@@ -51,5 +59,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             Self.log.error("hot key: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Клик по иконке в Dock (окно открыто или свёрнуто, или иконка закреплена в Dock) и повторный запуск
+    /// из Finder / Spotlight: показать окно «Комната». Поповер не открывается.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard roomWindow != nil else { return true }
+        showRoom()
+        return false
+    }
+
+    private func showRoom() {
+        // Пункт «Открывать при входе» в главном меню показывает актуальное состояние.
+        loginItem?.refresh()
+        roomWindow?.show()
     }
 }

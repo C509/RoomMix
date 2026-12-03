@@ -10,17 +10,16 @@ import SwiftUI
 /// раскладывались по всей ширине и пересекали линию раздела.
 struct RoomWindowView: View {
     let store: AppAudioStore
-    /// Выставить уровень окна ("поверх других окон"); сам флаг хранит `store`.
-    let applyOnTop: (Bool) -> Void
+    let sceneNaming: SceneNaming
 
     /// Выделенный источник (bundle ID) - общий для панели и плана. Только UI, не сохраняется.
     @State private var selection: String?
     /// Источник выбрали на плане - панель докручивает до его настроек.
     @State private var revealToken = 0
 
-    init(store: AppAudioStore, initialSelection: String? = nil, applyOnTop: @escaping (Bool) -> Void) {
+    init(store: AppAudioStore, sceneNaming: SceneNaming, initialSelection: String? = nil) {
         self.store = store
-        self.applyOnTop = applyOnTop
+        self.sceneNaming = sceneNaming
         _selection = State(initialValue: initialSelection)
     }
 
@@ -38,6 +37,7 @@ struct RoomWindowView: View {
         // и в виде "значок и текст" (или у минимального окна) привязка уходила в ».
         .navigationTitle("Комната")
         .toolbar(removing: .title)
+        .modifier(SceneNamingAlert(store: store, naming: sceneNaming))
         .onChange(of: store.sources.map(\.id)) { _, ids in
             // Источник замолчал и пропал из списка - снимаем выделение.
             if let selection, !ids.contains(selection) { self.selection = nil }
@@ -50,7 +50,7 @@ struct RoomWindowView: View {
         @Bindable var store = store
         let tracker = store.headTracker
         ToolbarItemGroup {
-            // ⌘0 ловит `RoomWindowController` (шорткат кнопки toolbar окна без главного меню не надёжен).
+            // ⌘0 - пункт главного меню «Комната» (`RoomMixCommands`).
             Button("Сбросить положение головы", systemImage: "scope") { tracker.recenter() }
                 .disabled(!tracker.isConnected)
                 .help(tracker.isConnected
@@ -73,13 +73,11 @@ struct RoomWindowView: View {
     @ToolbarContentBuilder
     private var panelToolbar: some ToolbarContent {
         ToolbarItemGroup {
-            SceneMenu(store: store)
+            SceneMenu(store: store, naming: sceneNaming)
+            // Уровень окна по флагу ставит `RoomWindowController`.
             Toggle("Поверх других окон", systemImage: "pin", isOn: Binding(
                 get: { store.roomWindowOnTop },
-                set: { onTop in
-                    store.roomWindowOnTop = onTop
-                    applyOnTop(onTop)
-                }
+                set: { store.roomWindowOnTop = $0 }
             ))
             .help("Держать окно поверх других окон")
         }

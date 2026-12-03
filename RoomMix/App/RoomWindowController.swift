@@ -4,17 +4,26 @@ import SwiftUI
 /// Окно "Комната" - центр управления (план комнаты и боковая панель). AppKit-окно, потому что приложение
 /// живёт на `NSStatusItem`, а не на сценах SwiftUI (см. `StatusBarController`); toolbar и заголовок
 /// SwiftUI-содержимого попадают в окно через `sceneBridgingOptions`.
+///
+/// Пока окно открыто (в том числе свёрнуто), RoomMix - обычное приложение (`AppPresence`): Dock, ⌘Tab, главное
+/// меню. ⌘0, ⌘W, «Поверх других окон» и «Сохранить сцену…» - пункты главного меню (`RoomMixCommands`).
 @MainActor
 final class RoomWindowController: NSObject, NSWindowDelegate {
     static let defaultSize = NSSize(width: 780, height: 520)
     static let minimumSize = NSSize(width: 640, height: 460)
 
     private let store: AppAudioStore
+    private let presence: AppPresence?
+    /// Диалог названия сцены: его открывают и кнопка «Сцены» в toolbar, и пункт меню.
+    private let sceneNaming = SceneNaming()
     private var window: NSWindow?
-    private var keyMonitor: Any?
+    /// Окно показано и не закрыто (свёрнутое - тоже открыто).
+    private var isOpen = false
 
-    init(store: AppAudioStore) {
+    /// `presence == nil` - activation policy не меняется.
+    init(store: AppAudioStore, presence: AppPresence?) {
         self.store = store
+        self.presence = presence
     }
 
     #if DEBUG
@@ -30,6 +39,7 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
 
     init(store: AppAudioStore, snapshot: Snapshot) {
         self.store = store
+        presence = nil
         self.snapshot = snapshot
     }
 
@@ -37,8 +47,18 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
     #endif
 
     func show() {
-        let window = window ?? makeWindow()
-        self.window = window
+        // Иконка в Dock и меню - до окна: окно появляется уже у обычного приложения и не теряет фокус.
+        presence?.enter()
+        let window: NSWindow
+        if let existing = self.window {
+            window = existing
+        } else {
+            window = makeWindow()
+            self.window = window
+            observeOnTop()
+        }
+        isOpen = true
+        if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         // Если система отложит активацию, окно всё равно окажется сверху, а не за текущим приложением.
@@ -46,10 +66,23 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         updateMetering()
     }
 
+    /// «Сохранить сцену…» из главного меню.
+    func requestSaveScene() {
+        show()
+        sceneNaming.begin()
+    }
+
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        isOpen = false
         store.setMetering(false, for: .roomWindow)
+        guard let presence else { return }
+        // Снова агент - когда окно уже убрано; если его тут же открыли снова, остаёмся в Dock.
+        Task { @MainActor [weak self] in
+            guard let self, !isOpen else { return }
+            presence.leave()
+        }
     }
 
     func windowDidMiniaturize(_ notification: Notification) { updateMetering() }
@@ -65,8 +98,13 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         store.setMetering(visible, for: .roomWindow)
     }
 
-    private func applyOnTop(_ onTop: Bool) {
-        window?.level = onTop ? .floating : .normal
+    /// «Поверх других окон» меняют toolbar и главное меню через `store.roomWindowOnTop`; уровень окна - здесь.
+    private func observeOnTop() {
+        withObservationTracking {
+            window?.level = store.roomWindowOnTop ? .floating : .normal
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeOnTop() }
+        }
     }
 
     private func makeWindow() -> NSWindow {
@@ -79,6 +117,8 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         window.title = "Комната"
         window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
+        // Окно одно - вкладки не нужны (иначе AppKit дописывает в «Вид» и «Окно» пункты вкладок).
+        window.tabbingMode = .disallowed
         window.contentMinSize = Self.minimumSize
         window.delegate = self
 
@@ -86,9 +126,7 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         #if DEBUG
         initialSelection = snapshot?.selection
         #endif
-        let content = RoomWindowView(store: store, initialSelection: initialSelection) { [weak self] onTop in
-            self?.applyOnTop(onTop)
-        }
+        let content = RoomWindowView(store: store, sceneNaming: sceneNaming, initialSelection: initialSelection)
         let host = NSHostingController(rootView: content)
         host.sceneBridgingOptions = .all
         // Размер задаёт окно (и autosave), а не идеальный размер SwiftUI-содержимого.
@@ -100,7 +138,6 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         window.contentMinSize = Self.minimumSize
         window.setContentSize(Self.defaultSize)
         window.center()
-        window.level = store.roomWindowOnTop ? .floating : .normal
         #if DEBUG
         if let snapshot {
             window.setContentSize(snapshot.size)
@@ -112,29 +149,6 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         #endif
         // Новое имя: кадры прежних компоновок (этап 4, три колонки 8a) не должны восстановиться.
         window.setFrameAutosaveName("RoomWindow")
-        installRecenterShortcut()
         return window
-    }
-
-    /// ⌘0 - "Сбросить положение головы", пока окно активно. `.keyboardShortcut` у кнопки SwiftUI-toolbar,
-    /// проброшенной через `sceneBridgingOptions`, у приложения без главного меню не гарантирован.
-    private func installRecenterShortcut() {
-        guard keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            // NSEvent не Sendable - в изолированный контекст передаём только значения.
-            let isShortcut = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
-                && event.charactersIgnoringModifiers == "0"
-            let windowNumber = event.windowNumber
-            guard isShortcut else { return event }
-            let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, let window = self.window, window.isKeyWindow, window.windowNumber == windowNumber else {
-                    return false
-                }
-                let tracker = self.store.headTracker
-                if tracker.isConnected { tracker.recenter() }
-                return true
-            }
-            return handled ? nil : event
-        }
     }
 }
