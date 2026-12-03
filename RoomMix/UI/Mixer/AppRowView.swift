@@ -19,10 +19,7 @@ struct AppRowView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
-                    Text("\(Int((channel.volume * 100).rounded())) %")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    VolumeResetButton(channel: channel)
                 }
                 HStack(spacing: 6) {
                     Button {
@@ -46,6 +43,30 @@ struct AppRowView: View {
                 }
                 LevelMeterView(level: channel.level, isMuted: channel.isMuted)
             }
+        }
+        .contextMenu {
+            Button("Громкость 100 %") { channel.volume = 1 }
+                .disabled(MixerChannel.isUnity(channel.volume))
+        }
+    }
+}
+
+/// Процент громкости. Не 100 % - это кнопка, которая возвращает 100 % (gain меняется с ramp, без щелчка).
+private struct VolumeResetButton: View {
+    let channel: MixerChannel
+
+    var body: some View {
+        let label = Text("\(Int((channel.volume * 100).rounded())) %")
+            .font(.caption)
+            .monospacedDigit()
+        if MixerChannel.isUnity(channel.volume) {
+            label.foregroundStyle(.secondary)
+        } else {
+            Button { channel.volume = 1 } label: { label }
+                .buttonStyle(.borderless)
+                .help("Громкость 100 %")
+                .accessibilityLabel("Громкость \(Int((channel.volume * 100).rounded())) %")
+                .accessibilityHint("Вернуть 100 %")
         }
     }
 }

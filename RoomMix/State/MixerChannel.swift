@@ -8,6 +8,11 @@ import os
 @Observable
 final class MixerChannel: Identifiable {
     nonisolated static let maxVolume: Float = 1.5
+
+    /// Громкость, которая на экране выглядит как 100 % (слайдер редко попадает точно в 1).
+    nonisolated static func isUnity(_ volume: Float) -> Bool {
+        (volume * 100).rounded() == 100
+    }
     /// Сколько держать память кольца после отключения - страховка от последнего render-цикла.
     static let streamReleaseDelay: Duration = .milliseconds(500)
     /// Пауза на переключение ветки / "Фона" / препятствия: gain-ramp рендера (~12 мс до 95 %) успевает дойти до нуля.

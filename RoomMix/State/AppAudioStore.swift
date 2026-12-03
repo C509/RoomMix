@@ -11,6 +11,12 @@ enum SceneAnchor: String, Codable, Sendable {
     case head
 }
 
+/// Кто сейчас показывает индикаторы уровня: таймер работает, пока виден хотя бы один.
+enum MeteringClient: Sendable {
+    case popover
+    case roomWindow
+}
+
 /// Состояние микшера для UI: звучащие приложения и их каналы (громкость, mute, уровень).
 ///
 /// Жизнь канала привязана к процессам, а не к "играет сейчас": tap создаётся при первом
@@ -46,6 +52,10 @@ final class AppAudioStore {
             scheduleSave()
         }
     }
+    /// Окно "Комната" поверх других окон. Уровень окна выставляет `RoomWindowController`.
+    var roomWindowOnTop = false {
+        didSet { if roomWindowOnTop != oldValue { scheduleSave() } }
+    }
     /// Сохранённые расстановки комнаты, по имени.
     private(set) var scenes: [RoomScene] = []
     /// Датчики головы (AirPods / Beats). Работает, пока выход - наушники и в комнате кто-то есть.
@@ -68,6 +78,7 @@ final class AppAudioStore {
     @ObservationIgnored private var names: [String: String] = [:]
     @ObservationIgnored private var outputUID: String?
     @ObservationIgnored private var meterTimer: Timer?
+    @ObservationIgnored private var meteringClients: Set<MeteringClient> = []
     @ObservationIgnored private var lastMeterTick: TimeInterval = 0
     /// Поворот головы компенсируется нашей ориентацией слушателя (нет entitlement'а head-pose).
     @ObservationIgnored private var compensatesManually = false
@@ -139,7 +150,9 @@ final class AppAudioStore {
         guard isRunning else { return }
         isRunning = false
         persistence.save(currentState())
-        setMetering(false)
+        meteringClients.removeAll()
+        meterTimer?.invalidate()
+        meterTimer = nil
         watchdogTimer?.invalidate()
         watchdogTimer = nil
         rebindTask?.cancel()
@@ -215,11 +228,15 @@ final class AppAudioStore {
         scheduleSave()
     }
 
-    /// Индикаторы обновляются только пока поповер на экране.
-    func setMetering(_ active: Bool) {
+    /// Индикаторы обновляются, только пока их видно: в поповере или в окне "Комната".
+    func setMetering(_ active: Bool, for client: MeteringClient) {
+        if active { meteringClients.insert(client) } else { meteringClients.remove(client) }
+        let wanted = !meteringClients.isEmpty
+        // Второй клиент не перезапускает уже идущий таймер.
+        guard wanted != (meterTimer != nil) else { return }
         meterTimer?.invalidate()
         meterTimer = nil
-        guard active else { return }
+        guard wanted else { return }
         lastMeterTick = ProcessInfo.processInfo.systemUptime
         let timer = Timer(timeInterval: Self.meterInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickMeters() }
@@ -391,6 +408,7 @@ final class AppAudioStore {
         scenes = state.scenes
         roomPreset = state.roomPreset
         sceneAnchor = state.sceneAnchor
+        roomWindowOnTop = state.roomWindowOnTop
     }
 
     private func currentState() -> SavedState {
@@ -399,6 +417,7 @@ final class AppAudioStore {
         state.roomPreset = roomPreset
         state.sceneAnchor = sceneAnchor
         state.scenes = scenes
+        state.roomWindowOnTop = roomWindowOnTop
         return state
     }
 
