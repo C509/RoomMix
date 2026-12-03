@@ -7,21 +7,78 @@ struct RoomInspector: View {
     let selection: String?
 
     var body: some View {
-        @Bindable var store = store
         Form {
             Section("Источник") {
                 SourceSection(store: store, selection: selection)
             }
             Section("Помещение") {
-                Picker("Помещение", selection: $store.roomPreset) {
-                    ForEach(RoomPreset.allCases) { preset in Text(preset.title).tag(preset) }
-                }
-                .labelsHidden()
-                .help("Помещение: реверберация и дальность «Фона»")
+                RoomSection(store: store)
             }
             .disabled(!store.isHeadphones)
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Помещение ползунками (временный вид до 8c). Движение - живьём и плавно, заводской reverb и полка хвоста - по отпусканию.
+private struct RoomSection: View {
+    let store: AppAudioStore
+
+    var body: some View {
+        let room = store.room
+        Menu(RoomPreset(matching: room)?.title ?? "Своё") {
+            ForEach(RoomPreset.allCases) { preset in
+                Button(preset.title) { store.selectRoom(preset.acoustics) }
+            }
+        }
+        .help("Пресет - стартовая точка для ползунков")
+
+        RoomSlider(
+            title: "Размер",
+            value: room.size,
+            caption: "≈ \(Self.volumeLabel(room.volume)) м³",
+            help: "Объём помещения: 20…5000 м³"
+        ) { store.adjustRoom(RoomAcoustics(size: $0, echo: store.room.echo)) } onBegin: { store.beginRoomEdit() } onEnd: { store.commitRoom() }
+
+        RoomSlider(
+            title: "Эхо",
+            value: room.echo,
+            caption: String(format: "реверберация %.1f с", room.rt60),
+            help: "Отражение стен: 0 - ватно, 1 - гулко"
+        ) { store.adjustRoom(RoomAcoustics(size: store.room.size, echo: $0)) } onBegin: { store.beginRoomEdit() } onEnd: { store.commitRoom() }
+    }
+
+    /// 30, 300, 5000 - без лишней точности.
+    private static func volumeLabel(_ volume: Float) -> String {
+        let step: Float = volume < 100 ? 1 : (volume < 1_000 ? 10 : 100)
+        return String(Int((volume / step).rounded() * step))
+    }
+}
+
+private struct RoomSlider: View {
+    let title: String
+    let value: Float
+    let caption: String
+    let help: String
+    let onChange: @MainActor @Sendable (Float) -> Void
+    let onBegin: @MainActor @Sendable () -> Void
+    let onEnd: @MainActor @Sendable () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            LabeledContent(title) {
+                Text(caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { value }, set: onChange), in: 0...1, onEditingChanged: { editing in
+                if editing { onBegin() } else { onEnd() }
+            })
+            .labelsHidden()
+            .accessibilityLabel(title)
+            .accessibilityValue(caption)
+        }
+        .help(help)
     }
 }
 

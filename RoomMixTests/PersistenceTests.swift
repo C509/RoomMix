@@ -15,12 +15,12 @@ struct PersistenceTests {
         var state = SavedState()
         state.channels["com.apple.Music"] = ChannelSettings(
             volume: 0.7, isMuted: true, prefersRoom: true, position: RoomPosition(x: -1, y: 0.5, z: -2),
-            isBackground: true, barrier: .wall
+            isBackground: true, positionBeforeBackground: RoomPosition(x: 1, y: 0, z: -1.5), barrier: .wall
         )
         state.channels["com.apple.Safari"] = ChannelSettings(volume: 1.3)
-        state.roomPreset = .hall
+        state.room = RoomAcoustics(size: 0.3, echo: 0.8)
         state.sceneAnchor = .head
-        state.scenes = [RoomScene.capture(name: "Работа", roomPreset: .cafe, channels: state.channels)]
+        state.scenes = [RoomScene.capture(name: "Работа", room: RoomPreset.cafe.acoustics, channels: state.channels)]
         state.roomWindowOnTop = true
         return state
     }
@@ -39,7 +39,7 @@ struct PersistenceTests {
     @Test func missingFieldsGiveDefaults() throws {
         let json = #"{"channels": {"a": {"volume": 0.5}, "b": {"barrier": "unknown", "volume": 9}}}"#
         let state = try JSONDecoder().decode(SavedState.self, from: Data(json.utf8))
-        #expect(state.roomPreset == .default)
+        #expect(state.room == RoomPreset.default.acoustics)
         #expect(state.sceneAnchor == .screen)
         #expect(state.scenes.isEmpty)
         #expect(!state.roomWindowOnTop)
@@ -72,11 +72,54 @@ struct PersistenceTests {
         let store = PersistenceStore(url: url)
         final class Box { var state = SavedState() }
         let box = Box()
-        box.state.roomPreset = .smallRoom
+        box.state.room = RoomPreset.smallRoom.acoustics
         store.scheduleSave { box.state }
-        box.state.roomPreset = .openSpace
+        box.state.room = RoomPreset.openSpace.acoustics
         try await Task.sleep(for: PersistenceStore.saveDelay + .milliseconds(300))
-        #expect(PersistenceStore(url: url).load().roomPreset == .openSpace)
+        #expect(PersistenceStore(url: url).load().room == RoomPreset.openSpace.acoustics)
+    }
+
+    // MARK: - Миграция помещения (v1: пресет -> v2: ползунки)
+
+    @Test func legacyPresetBecomesSliders() throws {
+        let json = #"""
+        {"version": 1, "roomPreset": "hall", "sceneAnchor": "head",
+         "scenes": [{"name": "Вечер", "roomPreset": "cafe", "entries": {}}]}
+        """#
+        let state = try JSONDecoder().decode(SavedState.self, from: Data(json.utf8))
+        #expect(state.room == RoomPreset.hall.acoustics)
+        #expect(state.sceneAnchor == .head)
+        #expect(state.scenes.map(\.name) == ["Вечер"])
+        #expect(state.scenes.first?.room == RoomPreset.cafe.acoustics)
+    }
+
+    @Test func legacyStateFileMigratesOnLoadAndSaves() throws {
+        let url = temporaryURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"version": 1, "roomPreset": "openSpace", "channels": {"a": {"volume": 0.5}}}"#.utf8).write(to: url)
+        var state = PersistenceStore(url: url).load()
+        #expect(state.room == RoomPreset.openSpace.acoustics)
+        #expect(state.channels["a"] == ChannelSettings(volume: 0.5))
+        // Записывается уже новый формат: `room`, без `roomPreset`.
+        state.version = SavedState.currentVersion
+        state.sceneAnchor = .head
+        PersistenceStore(url: url).save(state)
+        let written = try String(contentsOf: url, encoding: .utf8)
+        #expect(written.contains("\"room\""))
+        #expect(!written.contains("roomPreset"))
+        #expect(PersistenceStore(url: url).load() == state)
+    }
+
+    @Test func unknownPresetAndOutOfRangeSlidersGiveSaneValues() throws {
+        let unknown = try JSONDecoder().decode(SavedState.self, from: Data(#"{"roomPreset": "castle"}"#.utf8))
+        #expect(unknown.room == RoomAcoustics.default)
+        let wild = try JSONDecoder().decode(SavedState.self, from: Data(#"{"room": {"size": 3, "echo": -1}}"#.utf8))
+        #expect(wild.room == RoomAcoustics(size: 1, echo: 0))
+        // Новое поле важнее старого, если в файле оба.
+        let both = try JSONDecoder().decode(
+            SavedState.self, from: Data(#"{"room": {"size": 0.5, "echo": 0.5}, "roomPreset": "hall"}"#.utf8)
+        )
+        #expect(both.room == RoomAcoustics(size: 0.5, echo: 0.5))
     }
 }
 
@@ -90,14 +133,14 @@ struct RoomSceneTests {
             "safari": ChannelSettings(prefersRoom: false, position: behind),
             "new": ChannelSettings(prefersRoom: true, position: nil),
         ]
-        let scene = RoomScene.capture(name: "S", roomPreset: .cafe, channels: channels)
-        #expect(scene.roomPreset == .cafe)
+        let scene = RoomScene.capture(name: "S", room: RoomPreset.cafe.acoustics, channels: channels)
+        #expect(scene.room == RoomPreset.cafe.acoustics)
         #expect(scene.entries == ["music": .init(position: left, isBackground: true, barrier: .object)])
     }
 
     @Test func applyMovesOthersToMixerAndKeepsVolume() {
         let scene = RoomScene(
-            name: "S", roomPreset: .hall,
+            name: "S", room: RoomPreset.hall.acoustics,
             entries: ["safari": .init(position: behind, isBackground: false, barrier: .wall)]
         )
         let channels: [String: ChannelSettings] = [
@@ -112,9 +155,25 @@ struct RoomSceneTests {
     }
 
     @Test func applyAddsAppsThatAreNotKnownYet() {
-        let scene = RoomScene(name: "S", roomPreset: .hall, entries: ["tv": .init(position: left, isBackground: true, barrier: .none)])
+        let scene = RoomScene(name: "S", room: RoomPreset.hall.acoustics, entries: ["tv": .init(position: left, isBackground: true, barrier: .none)])
         let result = scene.apply(to: [:])
         #expect(result["tv"] == ChannelSettings(prefersRoom: true, position: left, isBackground: true))
+    }
+
+    /// "Фон" в сцене помнит, куда источник вернётся при выключении.
+    @Test func sceneKeepsPlaceBeforeBackground() {
+        let channels = ["tv": ChannelSettings(prefersRoom: true, position: behind, isBackground: true, positionBeforeBackground: left)]
+        let scene = RoomScene.capture(name: "S", room: .default, channels: channels)
+        #expect(scene.entries["tv"]?.positionBeforeBackground == left)
+        #expect(scene.apply(to: [:])["tv"]?.positionBeforeBackground == left)
+    }
+
+    /// Сцены и настройки, записанные до этого поля, читаются без него.
+    @Test func oldFilesHaveNoPlaceBeforeBackground() throws {
+        let entry = #"{"position": {"x": 0, "y": 0, "z": -2}, "isBackground": true, "barrier": "none"}"#
+        #expect(try JSONDecoder().decode(RoomScene.Entry.self, from: Data(entry.utf8)).positionBeforeBackground == nil)
+        let settings = #"{"volume": 0.5, "isBackground": true}"#
+        #expect(try JSONDecoder().decode(ChannelSettings.self, from: Data(settings.utf8)).positionBeforeBackground == nil)
     }
 }
 
