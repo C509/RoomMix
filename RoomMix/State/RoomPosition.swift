@@ -76,6 +76,35 @@ enum RoomGeometry {
         return clampHeight((base + Float(steps)) * heightStep)
     }
 
+    // MARK: - Подписи колец
+
+    /// Углы (экранные: 0 - вправо, по часовой), где может стоять подпись кольца - по порядку предпочтения:
+    /// диагонали, где иконки встречаются реже всего (вверху справа, вверху слева, внизу справа, внизу слева).
+    static let ringLabelAngles: [CGFloat] = [-45, -135, 45, 135].map { $0 * .pi / 180 }
+
+    /// Центр подписи кольца радиуса `ringRadius`: подпись стоит на самом кольце, на первой диагонали,
+    /// где её прямоугольник не задевает ни одну иконку (круг `iconRadius` вокруг каждого центра).
+    /// `nil` - все диагонали закрыты, подпись прячется.
+    static func ringLabelCenter(
+        ringRadius: CGFloat, center: CGPoint, labelSize: CGSize, icons: [CGPoint], iconRadius: CGFloat
+    ) -> CGPoint? {
+        for angle in ringLabelAngles {
+            let point = CGPoint(x: center.x + ringRadius * cos(angle), y: center.y + ringRadius * sin(angle))
+            let rect = CGRect(
+                x: point.x - labelSize.width / 2, y: point.y - labelSize.height / 2,
+                width: labelSize.width, height: labelSize.height
+            )
+            if !icons.contains(where: { circle($0, radius: iconRadius, intersects: rect) }) { return point }
+        }
+        return nil
+    }
+
+    private static func circle(_ c: CGPoint, radius: CGFloat, intersects rect: CGRect) -> Bool {
+        let nearest = CGPoint(x: min(max(c.x, rect.minX), rect.maxX), y: min(max(c.y, rect.minY), rect.maxY))
+        let dx = c.x - nearest.x, dy = c.y - nearest.y
+        return dx * dx + dy * dy < radius * radius
+    }
+
     // MARK: - Подписи
 
     /// Числа в подписях - по-русски, с запятой (интерфейс только русский).

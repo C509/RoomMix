@@ -15,18 +15,29 @@ struct RoomWindowView: View {
 
     /// Выделенный источник (bundle ID) - общий для панели и плана. Только UI, не сохраняется.
     @State private var selection: String?
+    /// Источник выбрали на плане - панель докручивает до его настроек.
+    @State private var revealToken = 0
+
+    init(store: AppAudioStore, initialSelection: String? = nil, applyOnTop: @escaping (Bool) -> Void) {
+        self.store = store
+        self.applyOnTop = applyOnTop
+        _selection = State(initialValue: initialSelection)
+    }
 
     var body: some View {
-        RoomDetail(store: store, selection: $selection)
+        RoomDetail(store: store, selection: $selection) { revealToken += 1 }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar { roomToolbar }
             .inspector(isPresented: .constant(true)) {
-                RoomPanel(store: store, selection: $selection)
+                RoomPanel(store: store, selection: $selection, revealToken: revealToken)
                     .inspectorColumnWidth(min: RoomPanel.width, ideal: RoomPanel.width, max: RoomPanel.width)
                     .toolbar { panelToolbar }
             }
             .frame(minWidth: RoomWindowController.minimumSize.width, minHeight: RoomWindowController.minimumSize.height)
+        // Заголовок - в меню "Окно", Mission Control и VoiceOver, но не в toolbar: над квадратным планом мало места,
+        // и в виде "значок и текст" (или у минимального окна) привязка уходила в ».
         .navigationTitle("Комната")
+        .toolbar(removing: .title)
         .onChange(of: store.sources.map(\.id)) { _, ids in
             // Источник замолчал и пропал из списка - снимаем выделение.
             if let selection, !ids.contains(selection) { self.selection = nil }
@@ -79,6 +90,8 @@ struct RoomWindowView: View {
 private struct RoomDetail: View {
     let store: AppAudioStore
     @Binding var selection: String?
+    /// Источник выбрали или поставили на плане.
+    let onPick: () -> Void
 
     var body: some View {
         if !store.isHeadphones {
@@ -88,17 +101,8 @@ private struct RoomDetail: View {
                 description: Text("Комната работает только в наушниках. Источники сейчас играют в стерео, панель справа работает.")
             )
         } else {
-            RoomCanvas(store: store, selectedID: selection, onSelect: { selection = $0 }, onDrop: drop)
+            RoomCanvas(store: store, selectedID: selection, onSelect: { pick($0) }, onDrop: drop)
                 .aspectRatio(1, contentMode: .fit)
-                .overlay(alignment: .bottom) {
-                    if store.roomSources.isEmpty {
-                        Text("Перетащите приложение из списка справа на план или включите \(Image(systemName: "circle.dotted.circle")) в его строке")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding()
-                    }
-                }
                 // Свой отступ у плана уже есть (`RoomCanvas.margin`) - снаружи только чуть-чуть.
                 .padding(4)
         }
@@ -110,7 +114,13 @@ private struct RoomDetail: View {
             return false
         }
         store.setRoom(true, for: channel, at: position)
-        selection = id
+        pick(id)
         return true
+    }
+
+    private func pick(_ id: String) {
+        guard selection != id else { return }
+        selection = id
+        onPick()
     }
 }

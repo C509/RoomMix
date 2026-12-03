@@ -11,7 +11,7 @@ RELEASE_APP := $(DERIVED)/Build/Products/Release/RoomMix.app
 INSTALL_DIR := /Applications
 TONEGEN := $(DERIVED)/Build/Products/Debug/tonegen
 
-.PHONY: gen build test lint run install tonegen clean
+.PHONY: gen build test lint run install tonegen snapshots clean
 
 gen:
 	xcodegen generate --quiet
@@ -41,6 +41,10 @@ install: gen
 # Тестовый сигнал для ручной проверки позиций: make tonegen ARGS="clicks 20"
 tonegen: build
 	"$(TONEGEN)" $(ARGS)
+
+# Снимки окна в build/snapshots (светлая и тёмная тема, фейковые источники, без звука).
+snapshots: build
+	Tools/snapshot.sh
 
 clean:
 	rm -rf $(DERIVED) RoomMix.xcodeproj

@@ -135,11 +135,13 @@ RoomMix/
 │  └─ Local.xcconfig.example    DEVELOPMENT_TEAM=...
 ├─ RoomMix/
 │  ├─ App/                      RoomMixApp, AppDelegate, StatusBarController, RoomWindowController,
-│  │                            GlobalHotKey, LoginItem, TerminationSignals, Info.plist, entitlements
+│  │                            GlobalHotKey, LoginItem, TerminationSignals, SnapshotMode (Debug), Info.plist,
+│  │                            entitlements
 │  ├─ UI/
-│  │  ├─ Mixer/                 MixerPopoverView, MixerSidebar, AppRowView, LevelMeterView
-│  │  ├─ Room/                  RoomWindowView, RoomCanvas, RoomInspector, SourceBadge, ListenerView, SceneMenu
-│  │  └─ Settings/              SettingsMenu
+│  │  ├─ Mixer/                 MixerPopoverView, AppRowView, LevelMeterView
+│  │  ├─ Room/                  RoomWindowView, RoomCanvas, RoomPanel, SourceBadge, ListenerView, SceneMenu
+│  │  ├─ Settings/              SettingsMenu
+│  │  └─ Spacing.swift          сетка отступов 8 / 12 / 16
 │  ├─ State/                    AppAudioStore, MixerChannel, AudioSource, RoomPosition, LevelMeter, PersistenceStore
 │  ├─ Audio/
 │  │  ├─ CoreAudio/             ProcessMonitor, ProcessInfoResolver, ProcessTapSource, TapAggregateDevice,
@@ -152,6 +154,7 @@ RoomMix/
 ├─ RoomMixTests/                AcousticsModelTests, RingBufferTests, PersistenceTests (+ сцены, watchdog), ...
 └─ Tools/
    ├─ lint.sh                   автоматическая проверка правил CLAUDE.md
+   ├─ snapshot.sh               снимки окна в build/snapshots (make snapshots)
    └─ tonegen/                  CLI: тон / розовый шум / щелчки для ручной проверки позиций
 ```
 
@@ -260,14 +263,30 @@ RoomMix/
 - Перетаскивание строки из «Источников» (за иконку и имя) на канвас - поместить в комнату в точку отпускания.
 
 #### 8d - внешний вид
-- Liquid Glass по правилам SDK: системные панели (sidebar, toolbar, инспектор) - стекло от системы;
-  свои плавающие элементы на канвасе - `glassEffect` внутри одного `GlassEffectContainer`; кнопки - `.buttonStyle(.glass)`.
-  Стекло только на управляющем слое, не на содержимом (канвас, список).
-- Канвас: аккуратнее кольца и подписи расстояний, выделенный источник, подсказка-ориентир «экран» сверху,
-  плавные анимации появления / ухода источников.
-- Типографика: системные стили (`.headline`, `.callout`, `.caption`), моноширинные цифры у значений,
-  выравнивание по общей сетке; без кастомных цветов, кроме акцента источника.
-- Поповер в том же визуальном языке, ширина ~320 pt.
+- Liquid Glass только там, где это системный паттерн macOS 27: toolbar и инспектор - стекло от системы
+  (заголовок окна убран из toolbar - `.toolbar(removing: .title)`, иначе над квадратным планом не хватало места;
+  в меню «Окно» и VoiceOver он есть); край списка под toolbar - `scrollEdgeEffectStyle(.soft)`.
+  Свои плавающие элементы над канвасом - подсказки («пусто в комнате», «отпустите, чтобы поставить в комнату»)
+  - `glassEffect` внутри одного `GlassEffectContainer`. На содержимом (план, список) стекла нет.
+- Канвас: мягкая сетка расстояний (радиальная заливка пола, растворяется к 8 м; бледные пунктирные кольца,
+  в цвете акцента, пока над планом тащат строку); подписи колец - на первой диагонали, свободной от иконок
+  (`RoomGeometry.ringLabelCenter`, тесты), закрыты все - подпись прячется; ориентир «Экран» сверху;
+  слушатель - голова и мягкий конус взгляда (поворачивается за головой). Источник: выделенный - кольцо и
+  свечение акцента; «Фон» - без цвета, полупрозрачный, пунктирная обводка; без звука - бледный + `speaker.slash`;
+  высота - тень и масштаб, подпись под иконкой (центр иконки = точка источника). Перемещение (сцены, «Фон»,
+  колесо, строка на план) - `.smooth`, во время перетаскивания самой иконки - без анимации; появление / уход -
+  масштаб + прозрачность.
+- Типографика одна на панель и поповер: заголовки - системные заголовки `Section`; подписи - `.body`;
+  значения - моноширинные цифры вторичным цветом (`ValueRow`); пояснения - `.callout` вторичным цветом;
+  подписи на плане - `.caption2`. Цвета только системные + акцент.
+- Сетка отступов 8 / 12 / 16 (`UI/Spacing.swift`); строки панели одной минимальной высоты 28 pt; строка
+  источника на две линии (индикатор уровня под ползунком); ползунки «Размер» / «Эхо» с одной линии.
+  Выбор источника на плане прокручивает панель к «Выбранному источнику».
+- VoiceOver: иконка на плане - имя + «расстояние, направление, высота, фон, препятствие, без звука»;
+  слушатель - поворот головы и действие «Сбросить положение головы»; подписи колец и «Экран» скрыты.
+- Снимки окна без звука (`make snapshots`, только Debug, lint-правило 9): фейковые источники, сценарии
+  room / empty / noHeadphones / iconAndText / minimum / popover × светлая / тёмная тема, `screencapture -l`
+  в `build/snapshots`.
 
 Каждый подэтап обновляет затронутые разделы §1-§4 (функции, архитектура, формулы, структура репозитория).
 

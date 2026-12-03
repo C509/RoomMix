@@ -17,6 +17,25 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         self.store = store
     }
 
+    #if DEBUG
+    /// Режим снимков (`SnapshotMode`): выделение, размер окна, вид toolbar. Кадр окна и настройки toolbar
+    /// не сохраняются - снимки не меняют то, что видит пользователь.
+    struct Snapshot {
+        let selection: String?
+        let size: NSSize
+        let iconAndText: Bool
+    }
+
+    private var snapshot: Snapshot?
+
+    init(store: AppAudioStore, snapshot: Snapshot) {
+        self.store = store
+        self.snapshot = snapshot
+    }
+
+    var snapshotWindow: NSWindow? { window }
+    #endif
+
     func show() {
         let window = window ?? makeWindow()
         self.window = window
@@ -63,7 +82,13 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         window.contentMinSize = Self.minimumSize
         window.delegate = self
 
-        let content = RoomWindowView(store: store) { [weak self] onTop in self?.applyOnTop(onTop) }
+        var initialSelection: String?
+        #if DEBUG
+        initialSelection = snapshot?.selection
+        #endif
+        let content = RoomWindowView(store: store, initialSelection: initialSelection) { [weak self] onTop in
+            self?.applyOnTop(onTop)
+        }
         let host = NSHostingController(rootView: content)
         host.sceneBridgingOptions = .all
         // Размер задаёт окно (и autosave), а не идеальный размер SwiftUI-содержимого.
@@ -75,9 +100,18 @@ final class RoomWindowController: NSObject, NSWindowDelegate {
         window.contentMinSize = Self.minimumSize
         window.setContentSize(Self.defaultSize)
         window.center()
+        window.level = store.roomWindowOnTop ? .floating : .normal
+        #if DEBUG
+        if let snapshot {
+            window.setContentSize(snapshot.size)
+            window.center()
+            window.toolbar?.autosavesConfiguration = false
+            if snapshot.iconAndText { window.toolbar?.displayMode = .iconAndLabel }
+            return window
+        }
+        #endif
         // Новое имя: кадры прежних компоновок (этап 4, три колонки 8a) не должны восстановиться.
         window.setFrameAutosaveName("RoomWindow")
-        window.level = store.roomWindowOnTop ? .floating : .normal
         installRecenterShortcut()
         return window
     }

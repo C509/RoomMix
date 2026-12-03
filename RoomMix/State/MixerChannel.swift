@@ -322,6 +322,11 @@ final class MixerChannel: Identifiable {
         if normalized != level { level = normalized }
     }
 
+    #if DEBUG
+    /// Режим снимков (`SnapshotMode`): уровень индикатора без tap'а.
+    func setSnapshotLevel(_ value: Float) { level = value }
+    #endif
+
     /// Обновить Debug-статистику (сглаженная задержка).
     func tickDebug() {
         guard let stream = device?.stream else { return }

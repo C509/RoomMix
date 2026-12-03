@@ -67,6 +67,10 @@ final class AppAudioStore {
     @ObservationIgnored private let roomSmoother: RoomAcousticsSmoother
     /// Отложенный выбор заводского reverb после движения ползунка (клавиатура и VoiceOver не сообщают конец жеста).
     @ObservationIgnored private var roomCommitTask: Task<Void, Never>?
+    #if DEBUG
+    /// Режим снимков: фейковые источники, звук не запускается (`loadSnapshotFixture`).
+    @ObservationIgnored private(set) var isSnapshot = false
+    #endif
     /// Ползунок помещения держат мышью (`beginRoomEdit` … `commitRoom`).
     @ObservationIgnored private var isEditingRoom = false
     @ObservationIgnored private var debugElapsed: Float = 0
@@ -304,6 +308,10 @@ final class AppAudioStore {
 
     /// Индикаторы обновляются, только пока их видно: в поповере или в окне "Комната".
     func setMetering(_ active: Bool, for client: MeteringClient) {
+        #if DEBUG
+        // Режим снимков: уровни заданы фикстурой, таймер сбросил бы их в ноль (tap'ов нет).
+        guard !isSnapshot else { return }
+        #endif
         if active { meteringClients.insert(client) } else { meteringClients.remove(client) }
         let wanted = !meteringClients.isEmpty
         // Второй клиент не перезапускает уже идущий таймер.
@@ -579,3 +587,48 @@ final class AppAudioStore {
         }
     }
 }
+
+#if DEBUG
+// MARK: - Режим снимков
+
+/// Источник фикстуры: иконка - из настоящего системного приложения.
+struct SnapshotSource {
+    let id: String
+    let name: String
+    let path: String
+    var volume: Float = 1
+    var isMuted = false
+    /// `nil` - в микшере.
+    var position: RoomPosition?
+    var isBackground = false
+    var barrier: AcousticsModel.Barrier = .none
+    var level: Float = 0
+}
+
+extension AppAudioStore {
+    /// Фейковые источники для снимков окна (`SnapshotMode`): каналы без tap'ов, движок не запускается,
+    /// `start()` не вызывается - ничего не перехватывается и не сохраняется в настоящий `state.json`.
+    func loadSnapshotFixture(_ fixture: [SnapshotSource], headphones: Bool, headYaw: Double?) {
+        isSnapshot = true
+        isHeadphones = headphones
+        if let headYaw { headTracker.simulateForSnapshot(yaw: headYaw) }
+        for item in fixture {
+            let channel = MixerChannel(id: item.id, engine: engine, smoother: smoother)
+            channel.roomAvailable = headphones
+            channel.volume = item.volume
+            channel.isMuted = item.isMuted
+            channel.position = item.position
+            channel.barrier = item.barrier
+            channel.prefersRoom = item.position != nil
+            channel.setSnapshotLevel(item.level)
+            channels[item.id] = channel
+        }
+        sources = fixture.map {
+            AudioSource(id: $0.id, name: $0.name, bundlePath: $0.path, processObjectIDs: [], pids: [])
+        }
+        for item in fixture where item.isBackground {
+            if let channel = channels[item.id] { setBackground(true, for: channel) }
+        }
+    }
+}
+#endif

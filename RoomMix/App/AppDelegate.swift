@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var roomWindow: RoomWindowController?
     private var hotKey: GlobalHotKey?
     private var signals: TerminationSignals?
+    #if DEBUG
+    private var snapshot: SnapshotRunner?
+    #endif
 
     private static let log = Logger(subsystem: "com.local.roommix", category: "App")
 
@@ -25,6 +28,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Self.log.notice("test host: audio, status item and hot key are disabled")
             return
         }
+        #if DEBUG
+        // Снимки окна (`make snapshots`): без звука, status item, хоткея и настоящего state.json.
+        if let options = SnapshotOptions.parse(CommandLine.arguments) {
+            let runner = SnapshotRunner(options: options)
+            snapshot = runner
+            runner.run()
+            return
+        }
+        #endif
         let store = AppAudioStore()
         store.start()
         let roomWindow = RoomWindowController(store: store)

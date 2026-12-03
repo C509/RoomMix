@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Строка источника: иконка, имя, процент; mute + слайдер 0-150 %; индикатор уровня.
-/// Один компонент для поповера и боковой панели окна "Комната".
+/// Строка источника: иконка, имя, процент; mute + слайдер 0-150 % с индикатором уровня под ним; комната.
+/// Один компонент для поповера и боковой панели окна "Комната": одна высота, сетка `Spacing`.
+/// Типографика: имя - `.body`, процент - `.callout` моноширинными цифрами, вторичным цветом (или кнопкой).
 struct AppRowView: View {
     let source: AudioSource
     @Bindable var channel: MixerChannel
@@ -12,40 +13,45 @@ struct AppRowView: View {
     let setRoom: (Bool) -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            icon
-                .modifier(RoomDragHandle(source: source, isEnabled: dragsToRoom))
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(source.name)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .modifier(RoomDragHandle(source: source, isEnabled: dragsToRoom))
-                    Spacer(minLength: 4)
-                    VolumeResetButton(channel: channel)
-                }
-                HStack(spacing: 6) {
-                    Button {
-                        channel.isMuted.toggle()
-                    } label: {
-                        Image(systemName: channel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                            .frame(width: 18)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(channel.isMuted ? "Включить звук" : "Выключить звук")
-                    .accessibilityLabel(channel.isMuted ? "Включить звук" : "Выключить звук")
-
-                    Slider(value: $channel.volume, in: 0...MixerChannel.maxVolume)
-                        .controlSize(.small)
-                        .accessibilityLabel("Громкость \(source.name)")
-
-                    RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones, failed: channel.roomFailed) {
-                        // После сбоя клик - новая попытка включить комнату.
-                        setRoom(channel.roomFailed || !channel.prefersRoom)
-                    }
-                }
-                LevelMeterView(level: channel.level, isMuted: channel.isMuted)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: Spacing.s) {
+                icon
+                Text(source.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: Spacing.s)
+                VolumeResetButton(channel: channel)
             }
+            .modifier(RoomDragHandle(source: source, isEnabled: dragsToRoom))
+            HStack(spacing: Spacing.s) {
+                Button {
+                    channel.isMuted.toggle()
+                } label: {
+                    Image(systemName: channel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .frame(width: 20) // колонка иконки приложения
+                }
+                .buttonStyle(.borderless)
+                .help(channel.isMuted ? "Включить звук" : "Выключить звук")
+                .accessibilityLabel(channel.isMuted ? "Включить звук" : "Выключить звук")
+
+                // Индикатор уровня - под ползунком, ровно по ширине его дорожки: строка на две линии, а не на три.
+                // `labelsHidden` обязателен: в строке List у ползунка без него слева пустое место под подпись,
+                // и дорожка сдвигалась относительно индикатора.
+                Slider(value: $channel.volume, in: 0...MixerChannel.maxVolume)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel("Громкость \(source.name)")
+                    .overlay(alignment: .bottom) {
+                        LevelMeterView(level: channel.level, isMuted: channel.isMuted)
+                            .offset(y: 4)
+                    }
+
+                RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones, failed: channel.roomFailed) {
+                    // После сбоя клик - новая попытка включить комнату.
+                    setRoom(channel.roomFailed || !channel.prefersRoom)
+                }
+            }
+            .padding(.bottom, 2)
         }
         .contextMenu {
             Button("Громкость 100 %") { channel.volume = 1 }
@@ -76,6 +82,7 @@ private struct RoomDragHandle: ViewModifier {
                         .frame(width: 36, height: 36)
                 }
                 .help("Перетащите на план, чтобы поставить в комнату")
+                .accessibilityHint("Можно перетащить на план комнаты")
         } else {
             content
         }
@@ -88,7 +95,7 @@ private struct VolumeResetButton: View {
 
     var body: some View {
         let label = Text("\(Int((channel.volume * 100).rounded())) %")
-            .font(.caption)
+            .font(.callout)
             .monospacedDigit()
         if MixerChannel.isUnity(channel.volume) {
             label.foregroundStyle(.secondary)
@@ -142,7 +149,8 @@ final class AppIconCache {
         if let cached = cache[source.id] { return cached }
         let icon: NSImage
         if let path = source.bundlePath {
-            icon = NSWorkspace.shared.icon(forFile: path)
+            // /Applications/Safari.app - ссылка на Cryptex: иконка ссылки рисуется со стрелкой псевдонима.
+            icon = NSWorkspace.shared.icon(forFile: URL(filePath: path).resolvingSymlinksInPath().path(percentEncoded: false))
         } else {
             icon = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil) ?? NSImage()
         }
