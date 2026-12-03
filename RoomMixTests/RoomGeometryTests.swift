@@ -147,3 +147,32 @@ struct RoomLabelTests {
         #expect(RoomAcoustics.volumeLabel(4_987) == "5000")
     }
 }
+
+/// Подписи колец на плане не перекрываются иконками.
+struct RingLabelTests {
+    private let center = CGPoint(x: 200, y: 200)
+    private let size = CGSize(width: 28, height: 14)
+
+    private func label(icons: [CGPoint]) -> CGPoint? {
+        RoomGeometry.ringLabelCenter(ringRadius: 100, center: center, labelSize: size, icons: icons, iconRadius: 22)
+    }
+
+    @Test func freeRingIsLabelledTopRight() throws {
+        let p = try #require(label(icons: []))
+        #expect(p.x > center.x && p.y < center.y)
+        #expect(abs(hypot(p.x - center.x, p.y - center.y) - 100) < 0.001, "на самом кольце")
+    }
+
+    @Test func coveredDiagonalMovesLabel() throws {
+        let topRight = try #require(label(icons: []))
+        let p = try #require(label(icons: [topRight]))
+        #expect(p.x < center.x && p.y < center.y, "вверху слева")
+        // Иконка далеко от подписи не мешает.
+        #expect(label(icons: [CGPoint(x: 200, y: 330)]) == topRight)
+    }
+
+    @Test func allDiagonalsCoveredHidesLabel() {
+        let corners = RoomGeometry.ringLabelAngles.map { CGPoint(x: center.x + 100 * cos($0), y: center.y + 100 * sin($0)) }
+        #expect(label(icons: corners) == nil)
+    }
+}

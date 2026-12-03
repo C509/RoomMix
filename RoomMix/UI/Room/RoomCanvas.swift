@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Вид сверху: кольца 1/2/4/8 м, слушатель в центре (вверх - экран), источники-иконки.
+/// Вид сверху: мягкая сетка расстояний 1/2/4/8 м, слушатель в центре (вверх - экран), источники-иконки.
+/// Подписи колец уходят с диагонали, которую закрыла иконка (`RoomGeometry.ringLabelCenter`).
+/// Плавающие подсказки над планом - стеклянные капсулы (системный паттерн macOS 27 для контролов над контентом).
 /// Колесо мыши меняет высоту источника под курсором, а над пустым местом плана - выделенного.
 /// Строку из боковой панели можно отпустить на плане - источник встанет в эту точку.
 struct RoomCanvas: View {
@@ -36,7 +38,17 @@ struct RoomCanvas: View {
             let outer = min(size.width, size.height) / 2 - Self.margin
 
             ZStack {
-                Canvas { context, _ in drawRings(in: &context, center: center, outer: outer, highlighted: isDropTargeted) }
+                // Сетка зависит только от размера и подсветки - не перерисовывается при движении иконок.
+                Canvas { context, _ in drawGrid(in: &context, center: center, outer: outer, highlighted: isDropTargeted) }
+                    .accessibilityHidden(true)
+
+                ringLabels(center: center, outer: outer)
+
+                Label("Экран", systemImage: "display")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .position(x: center.x, y: max(8, center.y - outer - 14))
                     .accessibilityHidden(true)
 
                 ListenerView(store: store)
@@ -57,9 +69,12 @@ struct RoomCanvas: View {
                             onReturnToMixer: { store.setRoom(false, for: channel) },
                             onBackground: { store.setBackground($0, for: channel) }
                         )
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
             }
+            .animation(.smooth(duration: 0.3), value: store.roomSources.map(\.id))
+            .overlay(alignment: .bottom) { hints }
             .coordinateSpace(.named(Self.coordinateSpace))
             .contentShape(.rect)
             .dropDestination(for: String.self) { ids, session in
@@ -79,16 +94,94 @@ struct RoomCanvas: View {
         .onDisappear(perform: removeScrollMonitor)
     }
 
-    private func drawRings(in context: inout GraphicsContext, center: CGPoint, outer: CGFloat, highlighted: Bool) {
+    /// Мягкая сетка: пол комнаты - радиальная заливка, к краю 8 м растворяется; кольца - бледный пунктир,
+    /// внешнее - ещё бледнее. Цвет - `primary` с малой прозрачностью, тема меняет его сама. Пока над планом
+    /// тащат строку - пол и кольца в цвете акцента.
+    private func drawGrid(in context: inout GraphicsContext, center: CGPoint, outer: CGFloat, highlighted: Bool) {
+        let ink: Color = highlighted ? .accentColor : .primary
+        let floor = Path(ellipseIn: CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2))
+        context.fill(floor, with: .radialGradient(
+            Gradient(stops: [
+                .init(color: ink.opacity(highlighted ? 0.12 : 0.07), location: 0),
+                .init(color: ink.opacity(highlighted ? 0.08 : 0.035), location: 0.75),
+                .init(color: ink.opacity(0), location: 1),
+            ]),
+            center: center, startRadius: 0, endRadius: outer
+        ))
         for meters in RoomGeometry.rings {
             let r = RoomGeometry.radius(forDistance: meters, outer: outer)
             let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
-            context.stroke(Path(ellipseIn: rect), with: highlighted ? .style(.tint) : .style(.separator), lineWidth: 1)
-            let label = Text("\(Int(meters)) м").font(.caption2).foregroundStyle(.tertiary)
-            // Подпись справа-сверху под 45°, где её реже закрывают иконки.
-            let angle = -CGFloat.pi / 4
-            context.draw(label, at: CGPoint(x: center.x + r * cos(angle) + 4, y: center.y + r * sin(angle) - 4), anchor: .bottomLeading)
+            let isOuter = meters == RoomGeometry.rings.last
+            let opacity = highlighted ? 0.5 : (isOuter ? 0.08 : 0.14)
+            context.stroke(
+                Path(ellipseIn: rect),
+                with: .color(ink.opacity(opacity)),
+                style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 5])
+            )
         }
+    }
+
+    /// Подписи колец - на самих кольцах, на первой свободной от иконок диагонали; закрыто всё - подпись прячется.
+    private func ringLabels(center: CGPoint, outer: CGFloat) -> some View {
+        let icons = store.roomSources.compactMap { source -> CGPoint? in
+            guard let position = store.channel(for: source)?.position else { return nil }
+            let offset = RoomGeometry.offset(for: position, outer: outer)
+            return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
+        }
+        return ForEach(RoomGeometry.rings, id: \.self) { meters in
+            let radius = RoomGeometry.radius(forDistance: meters, outer: outer)
+            if let point = RoomGeometry.ringLabelCenter(
+                ringRadius: radius, center: center, labelSize: Self.ringLabelSize, icons: icons, iconRadius: Self.iconClearance
+            ) {
+                Text("\(Int(meters)) м")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 3)
+                    .background(.background, in: .capsule)
+                    .position(point)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// Рамка подписи кольца ("8 м", caption2 + поля) и радиус вокруг центра иконки, который она не задевает
+    /// (иконка 36 pt, рамка выделения, подъём ×1,2).
+    private static let ringLabelSize = CGSize(width: 30, height: 14)
+    private static let iconClearance: CGFloat = 26
+
+    /// Стеклянные подсказки внизу плана: пустая комната и "отпустите здесь" во время перетаскивания строки.
+    @ViewBuilder private var hints: some View {
+        GlassEffectContainer {
+            if isDropTargeted {
+                hint("Отпустите, чтобы поставить в комнату", systemImage: "arrow.down.circle")
+            } else if store.roomSources.isEmpty {
+                hint("Перетащите сюда приложение или нажмите \(Image(systemName: "circle.dotted.circle")) в его строке",
+                     systemImage: nil)
+            }
+        }
+        .padding(.bottom, Spacing.m)
+        .padding(.horizontal, Spacing.l)
+        .animation(.smooth(duration: 0.25), value: isDropTargeted)
+        .allowsHitTesting(false)
+    }
+
+    private func hint(_ text: LocalizedStringKey, systemImage: String?) -> some View {
+        Group {
+            if let systemImage {
+                Label(text, systemImage: systemImage)
+            } else {
+                Text(text)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.s)
+        // Одна строка - капсула; если узкий план перенёс текст - скруглённый прямоугольник, а не "таблетка".
+        .glassEffect(.regular, in: .rect(cornerRadius: Spacing.l))
+        .transition(.opacity)
     }
 
     // MARK: - Колесо мыши

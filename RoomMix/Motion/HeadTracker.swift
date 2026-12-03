@@ -25,6 +25,14 @@ final class HeadTracker {
     /// Угол стрелки на виде сверху (градусы по часовой). Меняется шагами от 0,5°, чтобы не дёргать UI.
     private(set) var displayYaw: Double = 0
 
+    #if DEBUG
+    /// Режим снимков (`SnapshotMode`): "датчики подключены", стрелка повёрнута на `yaw`.
+    func simulateForSnapshot(yaw: Double) {
+        isConnected = true
+        displayYaw = yaw
+    }
+    #endif
+
     /// Сглаженная поза головы - для движка.
     @ObservationIgnored var onOrientation: ((HeadPose.Euler) -> Void)?
 

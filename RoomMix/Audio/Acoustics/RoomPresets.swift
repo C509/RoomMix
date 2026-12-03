@@ -10,6 +10,9 @@ enum RoomPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case openSpace
 
     static let `default`: RoomPreset = .livingRoom
+    /// Порядок в меню: открытое пространство первым (без отражений - «как без комнаты»), дальше по размеру.
+    /// `allCases` остаётся по возрастанию критического расстояния (на этом стоят тесты).
+    static let menuOrder: [RoomPreset] = [.openSpace, .smallRoom, .livingRoom, .cafe, .hall]
 
     var id: String { rawValue }
 

@@ -23,25 +23,49 @@ struct SourceBadge: View {
         let offset = RoomGeometry.offset(for: position, outer: outer)
         let lift = CGFloat(position.y / RoomGeometry.maxHeight) // -1...1
 
-        VStack(spacing: 2) {
+        // Центр иконки - ровно точка источника: подпись высоты висит под ней, а не сдвигает её вверх.
+        ZStack {
             Image(nsImage: AppIconCache.shared.icon(for: source))
                 .resizable()
                 .frame(width: Self.size, height: Self.size)
-                .clipShape(.circle)
-                .background(.thinMaterial, in: .circle)
+                // "Фон" - приглушённый: почти без цвета, полупрозрачный, с пунктирной обводкой.
+                .saturation(channel.isBackground ? 0.2 : 1)
+                .opacity(channel.isMuted ? 0.4 : (channel.isBackground ? 0.55 : 1))
                 .overlay {
-                    if isSelected {
-                        Circle().stroke(.tint, lineWidth: 2).padding(-3)
+                    if channel.isBackground {
+                        Circle()
+                            .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .padding(-4)
                     }
                 }
+                .overlay {
+                    if isSelected {
+                        Circle().strokeBorder(.tint, lineWidth: 2).padding(-5)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if channel.isMuted {
+                        Image(systemName: "speaker.slash.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(3)
+                            .background(.regularMaterial, in: .circle)
+                            .offset(x: 4, y: 4)
+                    }
+                }
+                // Высота: выше - крупнее и тень дальше; выделенный - мягкое свечение акцента.
                 .shadow(color: .black.opacity(0.25), radius: 2 + 3 * max(0, lift), y: 1 + 4 * max(0, lift))
+                .shadow(color: isSelected ? Color.accentColor.opacity(0.45) : .clear, radius: 8)
                 .scaleEffect(1 + 0.2 * lift)
-                .opacity(channel.isMuted ? 0.5 : (channel.isBackground ? 0.7 : 1))
+        }
+        .overlay {
             if position.y != 0 {
                 Text(RoomGeometry.heightLabel(position.y))
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .offset(y: Self.size / 2 * (1 + 0.2 * lift) + 10)
             }
         }
         .onHover(perform: onHover)
@@ -75,12 +99,29 @@ struct SourceBadge: View {
         .help("\(source.name) · \(RoomGeometry.distanceLabel(position)) · двойной клик - в микшер")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(source.name)
-        .accessibilityValue("\(RoomGeometry.distanceLabel(position)), \(RoomGeometry.directionLabel(position))")
+        .accessibilityValue(accessibilityValue(position))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityAction(.default, onSelect)
         .accessibilityAction(named: "Вернуть в микшер", onReturnToMixer)
         // Последним: `.position` растягивает вид на весь канвас, и модификаторы после него (hover, подсказка)
         // ловили бы курсор по всему плану - колесо доставалось верхней иконке, а не той, что под курсором.
         .position(x: center.x + offset.width, y: center.y + offset.height)
+        // Сцена, «Фон», колесо высоты, строка, отпущенная на плане, - плавно; во время перетаскивания
+        // самой иконки - без анимации, иначе она догоняет курсор. Звук сглаживает `PositionSmoother` отдельно.
+        .animation(dragStart == nil ? .smooth(duration: 0.35) : nil, value: position)
+    }
+
+    /// "2,0 м, 25° справа, выше на +1 м, фон, препятствие: предмет, без звука".
+    private func accessibilityValue(_ position: RoomPosition) -> String {
+        var parts = [RoomGeometry.distanceLabel(position), RoomGeometry.directionLabel(position)]
+        if position.y != 0 { parts.append("высота \(RoomGeometry.heightLabel(position.y))") }
+        if channel.isBackground { parts.append("фон") }
+        switch channel.barrier {
+        case .none: break
+        case .object: parts.append("препятствие: предмет")
+        case .wall: parts.append("за стеной")
+        }
+        if channel.isMuted { parts.append("без звука") }
+        return parts.joined(separator: ", ")
     }
 }

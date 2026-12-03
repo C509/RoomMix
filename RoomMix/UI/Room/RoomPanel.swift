@@ -1,33 +1,72 @@
 import SwiftUI
 
 /// Боковая панель окна "Комната": источники (те же строки, что в поповере), выбранный источник, помещение.
-/// Выбор общий с канвасом: клик по строке подсвечивает иконку на плане и наоборот.
+/// Выбор общий с канвасом: клик по строке подсвечивает иконку на плане и наоборот; выбор на плане
+/// прокручивает панель к "Выбранному источнику".
+///
+/// Типографика одна на панель и поповер: заголовки - системные заголовки `Section`, подписи строк - `.body`,
+/// значения - моноширинные цифры вторичным цветом (`ValueRow`), пояснения - `.callout` вторичным цветом.
 struct RoomPanel: View {
     let store: AppAudioStore
     @Binding var selection: String?
+    /// Меняется, когда источник выбрали на плане: панель докручивает до его настроек.
+    var revealToken = 0
 
     static let width: CGFloat = 260
+    /// Одна высота строк панели (переключатель, степпер, ползунок, текст).
+    static let rowHeight: CGFloat = 28
+    /// Последняя строка "Выбранного источника": `scrollTo` по самой `Section` в `List` не работает.
+    static let selectedSectionID = "selected"
 
     var body: some View {
-        // Без `List(selection:)`: системная заливка выделения - цвет акцента, тот же, что у ползунка громкости,
-        // и ползунок в выделенной строке пропадал. Выделение рисует `SourceRowSelection`.
-        List {
-            Section("Источники") {
-                SourcesSection(store: store, selection: $selection)
-            }
-            if let source = store.sources.first(where: { $0.id == selection }),
-               let channel = store.channel(for: source) {
-                Section("Выбранный источник") {
-                    SelectedSourceSection(store: store, source: source, channel: channel)
+        ScrollViewReader { proxy in
+            // Без `List(selection:)`: системная заливка выделения - цвет акцента, тот же, что у ползунка громкости,
+            // и ползунок в выделенной строке пропадал. Выделение рисует `SourceRowSelection`.
+            List {
+                Section("Источники") {
+                    SourcesSection(store: store, selection: $selection)
+                }
+                if let source = store.sources.first(where: { $0.id == selection }),
+                   let channel = store.channel(for: source) {
+                    Section("Выбранный источник") {
+                        SelectedSourceSection(store: store, source: source, channel: channel)
+                    }
+                }
+                Section("Помещение") {
+                    RoomSection(store: store)
+                        .disabled(!store.isHeadphones)
                 }
             }
-            Section("Помещение") {
-                RoomSection(store: store)
-                    .disabled(!store.isHeadphones)
-            }
+            .listStyle(.sidebar)
+            // Прокрученные строки уходят под стеклянный toolbar мягко, без резкого края.
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .environment(\.defaultMinListRowHeight, Self.rowHeight)
+            .animation(.default, value: store.sources.map(\.id))
+            .onChange(of: revealToken) { reveal(proxy) }
+            .onAppear { if selection != nil { reveal(proxy) } }
         }
-        .listStyle(.sidebar)
-        .animation(.default, value: store.sources.map(\.id))
+    }
+
+    /// Секция появляется в том же обновлении, а `List` раскладывает её позже - прокручиваем чуть погодя.
+    private func reveal(_ proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            withAnimation(.smooth) { proxy.scrollTo(Self.selectedSectionID, anchor: .bottom) }
+        }
+    }
+}
+
+/// Подпись слева (`.body`), значение справа - моноширинные цифры, вторичный цвет.
+struct ValueRow: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        LabeledContent(title) {
+            Text(value)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -39,6 +78,7 @@ private struct SourcesSection: View {
         if store.sources.isEmpty {
             Text("Нет источников звука. Приложения появятся здесь, когда начнут играть.")
                 .font(.callout)
+                .lineLimit(3)
                 .foregroundStyle(.secondary)
         }
         ForEach(store.sources) { source in
@@ -50,9 +90,15 @@ private struct SourcesSection: View {
             }
         }
         if !store.isHeadphones, store.sources.contains(where: { store.channel(for: $0)?.prefersRoom == true }) {
-            Label("Комната работает только в наушниках - источники играют в стерео", systemImage: "headphones")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            // Sidebar-список ограничивает текст строки одной линией - явный `lineLimit`, иначе обрезается.
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                Image(systemName: "headphones")
+                Text("Комната работает только в наушниках - источники играют в стерео")
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
     }
 }
@@ -64,8 +110,8 @@ private struct SourceRowSelection: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
+            .padding(.vertical, Spacing.s / 2)
+            .padding(.horizontal, Spacing.s)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -100,6 +146,7 @@ private struct SelectedSourceSection: View {
         }
         Button("Громкость 100 %") { channel.volume = 1 }
             .disabled(MixerChannel.isUnity(channel.volume))
+            .id(RoomPanel.selectedSectionID)
     }
 }
 
@@ -109,14 +156,12 @@ private struct RoomSourceControls: View {
 
     var body: some View {
         let position = channel.position ?? .front
-        LabeledContent("Где") {
-            Text("\(RoomGeometry.distanceLabel(position)) · \(RoomGeometry.directionLabel(position))")
-                .monospacedDigit()
-        }
+        ValueRow(title: "Где", value: "\(RoomGeometry.distanceLabel(position)) · \(RoomGeometry.directionLabel(position))")
         LabeledContent("Высота") {
             HStack(spacing: 4) {
                 Text(RoomGeometry.heightLabel(position.y))
                     .monospacedDigit()
+                    .foregroundStyle(.secondary)
                 Stepper("Высота", value: Binding(
                     get: { position.y },
                     set: { newValue in
@@ -126,14 +171,22 @@ private struct RoomSourceControls: View {
                     }
                 ), in: RoomGeometry.minHeight...RoomGeometry.maxHeight, step: RoomGeometry.heightStep)
                 .labelsHidden()
+                .accessibilityLabel("Высота")
+                .accessibilityValue(RoomGeometry.heightLabel(position.y))
             }
         }
         .help("Ниже / выше уровня ушей. На плане - колесо мыши над иконкой.")
 
-        Toggle("Фон", isOn: Binding(get: { channel.isBackground }, set: { store.setBackground($0, for: channel) }))
-            .help("Источник уходит назад-вбок за критическое расстояние, приглушаются верха и пики")
+        // Подпись слева, переключатель справа - как у остальных строк.
+        LabeledContent("Фон") {
+            Toggle("Фон", isOn: Binding(get: { channel.isBackground }, set: { store.setBackground($0, for: channel) }))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+        }
+        .help("Источник уходит назад-вбок за критическое расстояние, приглушаются верха и пики")
 
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Препятствие")
             // Узкая панель: малые сегменты и короткие подписи, иначе "За стеной" вылезает за окно.
             Picker("Препятствие", selection: Binding(get: { channel.barrier }, set: { channel.barrier = $0 })) {
@@ -146,7 +199,9 @@ private struct RoomSourceControls: View {
             .labelsHidden()
             .fixedSize() // по левому краю, как кнопки ниже: на macOS сегменты не растягиваются, а центруются
             .help("Предмет глушит только прямой звук, стена - и прямой, и отражения")
+            .accessibilityLabel("Препятствие")
         }
+        .padding(.vertical, 4)
 
         Button("Вернуть в микшер") { store.setRoom(false, for: channel) }
     }
@@ -158,11 +213,13 @@ private struct RoomSection: View {
 
     var body: some View {
         let room = store.room
+        // Без подписи слева: длинное название ("Открытое пространство") вытесняло её в "...".
         Menu(RoomPreset(matching: room)?.title ?? "Своё") {
-            ForEach(RoomPreset.allCases) { preset in
+            ForEach(RoomPreset.menuOrder) { preset in
                 Button(preset.title) { store.selectRoom(preset.acoustics) }
             }
         }
+        .accessibilityLabel("Пресет помещения")
         .help("Пресет - стартовая точка для ползунков")
 
         RoomSlider(title: "Размер", value: room.size, help: "Объём помещения: 20…5000 м³") {
@@ -173,17 +230,12 @@ private struct RoomSection: View {
             store.adjustRoom(RoomAcoustics(size: store.room.size, echo: $0))
         } onBegin: { store.beginRoomEdit() } onEnd: { store.commitRoom() }
 
-        Group {
-            LabeledContent("Объём", value: room.volumeText)
-                .help("Объём помещения")
-            LabeledContent("Реверберация", value: room.rt60Text)
-                .help("Время, за которое эхо затухает на 60 дБ (RT60)")
-            LabeledContent("Прямой звук громче эха", value: room.directSoundText)
-                .help("Критическое расстояние: дальше источник звучит больше отражениями, чем напрямую")
-        }
-        .font(.callout)
-        .monospacedDigit()
-        .foregroundStyle(.secondary)
+        ValueRow(title: "Объём", value: room.volumeText)
+            .help("Объём помещения")
+        ValueRow(title: "Реверберация", value: room.rt60Text)
+            .help("Время, за которое эхо затухает на 60 дБ (RT60)")
+        ValueRow(title: "Прямой звук громче эха", value: room.directSoundText)
+            .help("Критическое расстояние: дальше источник звучит больше отражениями, чем напрямую")
     }
 }
 
@@ -195,8 +247,13 @@ private struct RoomSlider: View {
     let onBegin: @MainActor @Sendable () -> Void
     let onEnd: @MainActor @Sendable () -> Void
 
+    /// Ширина подписи: ползунки "Размер" и "Эхо" начинаются с одной линии.
+    private static let labelWidth: CGFloat = 64
+
     var body: some View {
-        LabeledContent(title) {
+        HStack(spacing: Spacing.s) {
+            Text(title)
+                .frame(width: Self.labelWidth, alignment: .leading)
             Slider(value: Binding(get: { value }, set: onChange), in: 0...1, onEditingChanged: { editing in
                 if editing { onBegin() } else { onEnd() }
             })

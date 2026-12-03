@@ -7,7 +7,7 @@ struct MixerPopoverView: View {
     let openRoom: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.m) {
             if store.sources.isEmpty {
                 Text("Нет источников звука")
                     .foregroundStyle(.secondary)
@@ -24,7 +24,7 @@ struct MixerPopoverView: View {
             Divider()
             if !store.isHeadphones, store.sources.contains(where: { store.channel(for: $0)?.prefersRoom == true }) {
                 Label("Комната работает только в наушниках - источники играют в стерео", systemImage: "headphones")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
             HStack {
@@ -40,7 +40,7 @@ struct MixerPopoverView: View {
                 #endif
             }
         }
-        .padding()
+        .padding(Spacing.l)
         .frame(width: 320, alignment: .leading)
         .animation(.default, value: store.sources.map(\.id))
     }

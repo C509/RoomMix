@@ -68,6 +68,21 @@ for pair in 'createProcessTap:destroyProcessTap' 'createAggregateDevice:destroyA
     done
 done
 
+# 9. Режим снимков окна (фейковые источники, `make snapshots`) - только в Debug: всё, что его касается, внутри #if DEBUG.
+out=$(find RoomMix -name '*.swift' -print0 | xargs -0 awk '
+    FNR == 1 { depth = 0; delete debug }
+    /^[[:space:]]*#if/ { depth++; debug[depth] = ($0 ~ /#if[[:space:]]+DEBUG[[:space:]]*$/); next }
+    /^[[:space:]]*#else/ { debug[depth] = 0; next }
+    /^[[:space:]]*#endif/ { depth--; next }
+    /^[[:space:]]*\/\// { next }
+    /((^|[^A-Za-z_])Snapshot|ForSnapshot|isSnapshot|snapshotWindow|-snapshot)/ {
+        inside = 0
+        for (i = 1; i <= depth; i++) if (debug[i]) inside = 1
+        if (!inside) print FILENAME ":" FNR ": " $0
+    }
+')
+[ -n "$out" ] && fail "режим снимков вне #if DEBUG" "$out"
+
 if [ "$failures" -gt 0 ]; then
     echo "lint: нарушений: $failures" >&2
     exit 1
