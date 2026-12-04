@@ -10,6 +10,7 @@ XCB     := $(XCB_ANY) -configuration Debug
 RELEASE_APP := $(DERIVED)/Build/Products/Release/RoomMix.app
 INSTALL_DIR := /Applications
 TONEGEN := $(DERIVED)/Build/Products/Debug/tonegen
+LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 .PHONY: gen build test lint run install tonegen snapshots icon clean
 
@@ -31,11 +32,15 @@ run: build
 	open "$(APP)"
 
 # Release-копия в /Applications: для ежедневного использования и автозапуска (SMAppService).
+# ditto сохраняет mtime бандла (Xcode его не обновляет), и кэш иконок, привязанный к пути, не замечает
+# новую иконку: полоса Stage Manager показывала заглушку. touch + lsregister -f сбрасывают его (и Dock).
 install: gen
 	$(XCB_ANY) -configuration Release build
 	@pkill -x RoomMix || true
 	rm -rf "$(INSTALL_DIR)/RoomMix.app"
 	ditto "$(RELEASE_APP)" "$(INSTALL_DIR)/RoomMix.app"
+	touch "$(INSTALL_DIR)/RoomMix.app"
+	$(LSREGISTER) -f "$(INSTALL_DIR)/RoomMix.app"
 	open "$(INSTALL_DIR)/RoomMix.app"
 
 # Тестовый сигнал для ручной проверки позиций: make tonegen ARGS="clicks 20"
