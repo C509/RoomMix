@@ -26,7 +26,13 @@
 - Если выход не наушники - режим "Комната" недоступен, источники автоматически переходят в стерео.
 
 ### 1.3 Дизайн
-- Menu bar-приложение (без иконки в Dock), поповер шириной ~320 pt, глобальный хоткей ⌃⌥M.
+- Menu bar-приложение: иконка в строке меню (SF Symbol), поповер шириной ~320 pt, глобальный хоткей ⌃⌥M - всегда.
+  Пока открыто окно «Комната» (в том числе свёрнуто), RoomMix - обычное приложение: Dock, ⌘Tab, Mission Control,
+  Stage Manager (своя группа; с «Поверх других окон» - над любой группой) и главное меню RoomMix / Правка /
+  Комната (⌘0, «Поверх других окон», «Сохранить сцену…») / Окно (⌘W, ⌘M). Клик по Dock показывает окно.
+  Окно закрыто - снова только строка меню.
+- Иконка приложения - `.icon` (Icon Composer, слои под Liquid Glass): кольца расстояний, слушатель в центре,
+  три источника цвета акцента.
 - Один экран на поповер (быстрый доступ): список приложений, внизу кнопка "Комната" и выбор устройства вывода.
 - Окно "Комната" - центр управления (~780x520, меняет размер): слева квадратный план комнаты, справа панель
   (источники, выбранный источник, помещение); в toolbar - "Сбросить положение головы", привязка сцены, сцены,
@@ -41,6 +47,8 @@
 
 ```
 App (AppDelegate: NSStatusItem + NSPopover, NSWindow комнаты, хоткей ⌃⌥M)
+ ├─ AppPresence                  .regular, пока окно «Комната» открыто, иначе .accessory; возврат фокуса
+ ├─ RoomMixCommands              главное меню (SwiftUI .commands у сцены Settings) + MainMenuTrimmer
  ├─ UI
  │   ├─ MixerPopoverView         список приложений, слайдеры, mute, уровни (быстрый доступ)
  │   ├─ RoomWindowView           центр управления: MixerSidebar | RoomCanvas | RoomInspector + toolbar
@@ -116,7 +124,7 @@ App (AppDelegate: NSStatusItem + NSPopover, NSWindow комнаты, хотке�
 | Head tracking в AVAudioEngine | entitlement `com.apple.developer.coremotion.head-pose` |
 | Персональный HRTF | entitlement `com.apple.developer.spatial-audio.profile-access` |
 | Без sandbox | `com.apple.security.app-sandbox = false` |
-| Без иконки в Dock | `LSUIElement = YES` |
+| Запуск без Dock (агент); Dock и меню - только пока открыто окно | `LSUIElement = YES` + `NSApp.setActivationPolicy` (`AppPresence`) |
 
 Проект генерируется через XcodeGen (`project.yml`), чтобы Claude Code не редактировал `.pbxproj` руками. Подпись: Automatic, Team ID из `Config/Local.xcconfig` (не коммитится).
 
@@ -129,14 +137,15 @@ RoomMix/
 ├─ CLAUDE.md
 ├─ SPEC.md
 ├─ project.yml                  XcodeGen
-├─ Makefile                     gen / build / test / lint / run / install / tonegen
+├─ Makefile                     gen / build / test / lint / run / install / tonegen / snapshots / icon
 ├─ Config/
 │  ├─ Base.xcconfig
 │  └─ Local.xcconfig.example    DEVELOPMENT_TEAM=...
 ├─ RoomMix/
-│  ├─ App/                      RoomMixApp, AppDelegate, StatusBarController, RoomWindowController,
-│  │                            GlobalHotKey, LoginItem, TerminationSignals, SnapshotMode (Debug), Info.plist,
-│  │                            entitlements
+│  ├─ App/                      RoomMixApp, AppDelegate, AppPresence, AppCommands, StatusBarController,
+│  │                            RoomWindowController, GlobalHotKey, LoginItem, TerminationSignals,
+│  │                            SnapshotMode (Debug), Info.plist, entitlements
+│  ├─ AppIcon.icon/             иконка приложения: icon.json + SVG-слои (Icon Composer, без GUI)
 │  ├─ UI/
 │  │  ├─ Mixer/                 MixerPopoverView, AppRowView, LevelMeterView
 │  │  ├─ Room/                  RoomWindowView, RoomCanvas, RoomPanel, SourceBadge, ListenerView, SceneMenu
@@ -155,6 +164,7 @@ RoomMix/
 └─ Tools/
    ├─ lint.sh                   автоматическая проверка правил CLAUDE.md
    ├─ snapshot.sh               снимки окна в build/snapshots (make snapshots)
+   ├─ icon.sh                   превью иконки (PNG 1024 / 32, светлая / тёмная) в build/icon-options (make icon)
    └─ tonegen/                  CLI: тон / розовый шум / щелчки для ручной проверки позиций
 ```
 
@@ -345,6 +355,13 @@ RoomMix/
   Вывод до / после переключения групп присылает пользователь.
 
 #### 9c - иконка приложения
+Итог (03.12): выбран вариант «Кольца» (план комнаты: кольца расстояний, слушатель, три источника) -
+`RoomMix/AppIcon.icon`, 4 SVG-слоя (источники и слушатель - стекло, кольца - полупрозрачные), фон -
+`automatic-gradient` синего. В тёмной теме система перекрашивает светлые слои в цвет фона, поэтому у белых
+слоёв `fill-specializations` для `dark`, а прозрачность - свойством слоя `opacity`, не в SVG.
+Подключение: `.icon` в ресурсах таргета + `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` -> actool даёт
+`Assets.car`, `AppIcon.icns`, `CFBundleIconName`. Ниже - исходная постановка.
+
 - Своя иконка в стиле macOS 27: слои под Liquid Glass, если собирается формат `.icon` (Icon Composer), иначе
   `AppIcon` в `Assets.xcassets` со всеми размерами. Идея: «комната» + источники звука вокруг слушателя,
   минимализм, читается в 16×16. Иконка в строке меню остаётся SF Symbol (своя шаблонная - только отдельным
