@@ -17,6 +17,9 @@ enum Spacing {
 enum Metrics {
     /// Кнопки, сегменты, меню, ползунки.
     static let controlSize: ControlSize = .regular
+    /// Все ползунки (громкость, «Размер», «Эхо») - один размер. Small: ползунок громкости стоит между именем и
+    /// индикатором уровня, regular-бегунок крупнее строки.
+    static let sliderSize: ControlSize = .small
     /// Переключатель-switch: regular выше строки 28 pt и выбивается из ряда.
     static let switchSize: ControlSize = .small
     /// Минимальная высота строки панели (переключатель, степпер, ползунок, текст).

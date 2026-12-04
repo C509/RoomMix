@@ -9,9 +9,7 @@ struct MixerPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             if store.sources.isEmpty {
-                Text("Нет источников звука")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                NoSourcesHint()
             } else {
                 ForEach(store.sources) { source in
                     if let channel = store.channel(for: source) {
@@ -23,22 +21,22 @@ struct MixerPopoverView: View {
             }
             Divider()
             if !store.isHeadphones, store.sources.contains(where: { store.channel(for: $0)?.prefersRoom == true }) {
-                Label("Комната работает только в наушниках - источники играют в стерео", systemImage: "headphones")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                HeadphonesOnlyHint()
             }
-            HStack {
+            // Низ: «Комната» слева, справа меню-значки (без рамки, см. `SettingsMenu`) и «Выйти» крайней.
+            HStack(spacing: Spacing.s) {
                 Button("Комната", action: openRoom)
                 Spacer()
                 SettingsMenu(loginItem: loginItem)
+                #if DEBUG
+                DebugMenu(store: store)
+                #endif
                 Button("Выйти") {
                     NSApplication.shared.terminate(nil)
                 }
                 .keyboardShortcut("q")
-                #if DEBUG
-                DebugMenu(store: store)
-                #endif
             }
+            .controlSize(Metrics.controlSize)
         }
         .padding(Spacing.l)
         .frame(width: 320, alignment: .leading)

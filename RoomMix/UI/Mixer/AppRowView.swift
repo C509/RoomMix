@@ -16,7 +16,9 @@ struct AppRowView: View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.s) {
                 icon
+                // Цвета заданы явно: в поповере и в sidebar-списке окна системные цвета текста и кнопок разные.
                 Text(source.name)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: Spacing.s)
@@ -29,9 +31,11 @@ struct AppRowView: View {
                         channel.isMuted.toggle()
                     } label: {
                         Image(systemName: channel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .foregroundStyle(.primary)
                             .frame(width: Metrics.iconSize) // колонка иконки приложения
+                            .contentShape(.rect) // у `.plain` клик - по всей колонке, а не по контуру значка
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain) // `.borderless` в поповере красит значок серым, в окне - нет
                     .help(channel.isMuted ? "Включить звук" : "Выключить звук")
                     .accessibilityLabel(channel.isMuted ? "Включить звук" : "Выключить звук")
 
@@ -39,7 +43,7 @@ struct AppRowView: View {
                     // и дорожка сдвигалась относительно индикатора.
                     Slider(value: $channel.volume, in: 0...MixerChannel.maxVolume)
                         .labelsHidden()
-                        .controlSize(.small)
+                        .controlSize(Metrics.sliderSize)
                         .accessibilityLabel("Громкость \(source.name)")
 
                     RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones, failed: channel.roomFailed) {
@@ -101,8 +105,8 @@ private struct VolumeResetButton: View {
         if MixerChannel.isUnity(channel.volume) {
             label.foregroundStyle(.secondary)
         } else {
-            Button { channel.volume = 1 } label: { label }
-                .buttonStyle(.borderless)
+            Button { channel.volume = 1 } label: { label.foregroundStyle(.primary) }
+                .buttonStyle(.plain) // см. кнопку mute: один цвет в поповере и окне
                 .help("Громкость 100 %")
                 .accessibilityLabel("Громкость \(Int((channel.volume * 100).rounded())) %")
                 .accessibilityHint("Вернуть 100 %")

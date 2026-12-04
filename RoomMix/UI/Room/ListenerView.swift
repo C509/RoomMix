@@ -37,7 +37,7 @@ struct ListenerView: View {
                 .overlay {
                     Circle()
                         .fill(.clear)
-                        .frame(width: Self.headSize + 12, height: Self.headSize + 12)
+                        .frame(width: Self.headSize + Spacing.m, height: Self.headSize + Spacing.m)
                         .contentShape(.circle)
                         .onTapGesture(count: 2) { tracker.recenter() }
                         .help("Направление головы · двойной клик - считать его направлением на экран")

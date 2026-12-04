@@ -15,6 +15,10 @@ struct SourceBadge: View {
     let onBackground: (Bool) -> Void
 
     private static let size: CGFloat = 36
+    /// Кольца «Фон» и выделения - снаружи иконки на `Spacing.xs`.
+    private static let ringOutset = Spacing.xs
+    /// Насколько иконка крупнее / мельче на самой большой высоте.
+    private static let liftScale: CGFloat = 0.2
 
     @State private var dragStart: CGSize?
 
@@ -22,6 +26,9 @@ struct SourceBadge: View {
         let position = channel.position ?? .front
         let offset = RoomGeometry.offset(for: position, outer: outer)
         let lift = CGFloat(position.y / RoomGeometry.maxHeight) // -1...1
+        // Выше - крупнее: ×0,8…×1,2. Подпись высоты - под иконкой с учётом масштаба.
+        let scale = 1 + Self.liftScale * lift
+        let labelOffset = Self.size / 2 * scale + Spacing.m
 
         // Центр иконки - ровно точка источника: подпись высоты висит под ней, а не сдвигает её вверх.
         ZStack {
@@ -35,12 +42,12 @@ struct SourceBadge: View {
                     if channel.isBackground {
                         Circle()
                             .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            .padding(-4)
+                            .padding(-Self.ringOutset)
                     }
                 }
                 .overlay {
                     if isSelected {
-                        Circle().strokeBorder(.tint, lineWidth: 2).padding(-5)
+                        Circle().strokeBorder(.tint, lineWidth: 2).padding(-Self.ringOutset)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -48,15 +55,15 @@ struct SourceBadge: View {
                         Image(systemName: "speaker.slash.fill")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .padding(3)
+                            .padding(Spacing.xs)
                             .background(.regularMaterial, in: .circle)
-                            .offset(x: 4, y: 4)
+                            .offset(x: Spacing.xs, y: Spacing.xs)
                     }
                 }
                 // Высота: выше - крупнее и тень дальше; выделенный - мягкое свечение акцента.
                 .shadow(color: .black.opacity(0.25), radius: 2 + 3 * max(0, lift), y: 1 + 4 * max(0, lift))
                 .shadow(color: isSelected ? Color.accentColor.opacity(0.45) : .clear, radius: 8)
-                .scaleEffect(1 + 0.2 * lift)
+                .scaleEffect(scale)
         }
         .overlay {
             if position.y != 0 {
@@ -65,7 +72,7 @@ struct SourceBadge: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
-                    .offset(y: Self.size / 2 * (1 + 0.2 * lift) + 10)
+                    .offset(y: labelOffset)
             }
         }
         .onHover(perform: onHover)
