@@ -8,4 +8,11 @@ struct SmokeTests {
         #expect(info["LSUIElement"] as? Bool == true)
         #expect(info["NSAudioCaptureUsageDescription"] != nil)
     }
+
+    /// `RoomMix/AppIcon.icon` собран в иконку приложения (Dock, ⌘Tab, Finder, «О программе»).
+    @Test func appIconIsCompiled() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        #expect(info["CFBundleIconName"] as? String == "AppIcon")
+        #expect(Bundle.main.url(forResource: "AppIcon", withExtension: "icns") != nil)
+    }
 }

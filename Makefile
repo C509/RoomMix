@@ -11,7 +11,7 @@ RELEASE_APP := $(DERIVED)/Build/Products/Release/RoomMix.app
 INSTALL_DIR := /Applications
 TONEGEN := $(DERIVED)/Build/Products/Debug/tonegen
 
-.PHONY: gen build test lint run install tonegen snapshots clean
+.PHONY: gen build test lint run install tonegen snapshots icon clean
 
 gen:
 	xcodegen generate --quiet
@@ -45,6 +45,10 @@ tonegen: build
 # Снимки окна в build/snapshots (светлая и тёмная тема, фейковые источники, без звука).
 snapshots: build
 	Tools/snapshot.sh
+
+# Превью иконки RoomMix/AppIcon.icon в build/icon-options: PNG 1024 и 32, светлая и тёмная тема.
+icon:
+	Tools/icon.sh
 
 clean:
 	rm -rf $(DERIVED) RoomMix.xcodeproj
