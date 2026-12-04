@@ -137,7 +137,7 @@ struct RoomCanvas: View {
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 3)
+                    .padding(.horizontal, Spacing.xs)
                     .background(.background, in: .capsule)
                     .position(point)
                     .accessibilityHidden(true)
@@ -145,9 +145,9 @@ struct RoomCanvas: View {
         }
     }
 
-    /// Рамка подписи кольца ("8 м", caption2 + поля) и радиус вокруг центра иконки, который она не задевает
+    /// Рамка подписи кольца ("8 м", caption2 + поля `Spacing.xs`) и радиус вокруг центра иконки, который она не задевает
     /// (иконка 36 pt, рамка выделения, подъём ×1,2).
-    private static let ringLabelSize = CGSize(width: 30, height: 14)
+    private static let ringLabelSize = CGSize(width: 32, height: 14)
     private static let iconClearance: CGFloat = 26
 
     /// Стеклянные подсказки внизу плана: пустая комната и "отпустите здесь" во время перетаскивания строки.

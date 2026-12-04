@@ -68,6 +68,13 @@ for pair in 'createProcessTap:destroyProcessTap' 'createAggregateDevice:destroyA
     done
 done
 
+# 10. Отступы UI - только по шкале (`UI/Metrics.swift`): в padding / spacing / offset нет числовых литералов, кроме 0.
+#     Исключение - строка с пометкой `// lint: geometry` и причиной.
+out=$(grep -rnE '(\.padding\(|spacing: *|\.offset\()' RoomMix/UI --include='*.swift' \
+    | grep -v 'lint: geometry' \
+    | grep -E '(\.padding\(|spacing: *|\.offset\()[^)]*[^A-Za-z_.0-9][1-9]')
+[ -n "$out" ] && fail "число в отступе UI - Spacing.* / Metrics.* (UI/Metrics.swift)" "$out"
+
 # 9. Режим снимков окна (фейковые источники, `make snapshots`) - только в Debug: всё, что его касается, внутри #if DEBUG.
 out=$(find RoomMix -name '*.swift' -print0 | xargs -0 awk '
     FNR == 1 { depth = 0; delete debug }

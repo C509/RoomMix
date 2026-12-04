@@ -115,6 +115,8 @@ final class SnapshotRunner {
         let content = MixerPopoverView(store: store, loginItem: LoginItem()) {}
         let host = NSHostingController(rootView: content)
         host.sizingOptions = [.preferredContentSize]
+        // Без отступа под заголовок окна-заглушки: в настоящем поповере заголовка нет.
+        host.safeAreaRegions = []
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .fullSizeContentView]
         window.titlebarAppearsTransparent = true

@@ -74,11 +74,10 @@ private struct SourcesSection: View {
     @Binding var selection: String?
 
     var body: some View {
+        // Подсказки - с края содержимого строк источников (у строк поля `Spacing.s` под рамку выделения).
         if store.sources.isEmpty {
-            Text("Нет источников звука. Приложения появятся здесь, когда начнут играть.")
-                .font(.callout)
-                .lineLimit(3)
-                .foregroundStyle(.secondary)
+            NoSourcesHint()
+                .padding(.horizontal, Spacing.s)
         }
         ForEach(store.sources) { source in
             if let channel = store.channel(for: source) {
@@ -89,15 +88,8 @@ private struct SourcesSection: View {
             }
         }
         if !store.isHeadphones, store.sources.contains(where: { store.channel(for: $0)?.prefersRoom == true }) {
-            // Sidebar-список ограничивает текст строки одной линией - явный `lineLimit`, иначе обрезается.
-            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                Image(systemName: "headphones")
-                Text("Комната работает только в наушниках - источники играют в стерео")
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            HeadphonesOnlyHint()
+                .padding(.horizontal, Spacing.s)
         }
     }
 }
@@ -233,13 +225,16 @@ private struct RoomSection: View {
     var body: some View {
         let room = store.room
         // Без подписи слева: длинное название ("Открытое пространство") вытесняло её в "...".
-        Menu(RoomPreset(matching: room)?.title ?? "Своё") {
-            ForEach(RoomPreset.menuOrder) { preset in
-                Button(preset.title) { store.selectRoom(preset.acoustics) }
+        // На всю ширину, как кнопки и сегменты «Выбранного источника».
+        PanelBlock {
+            Menu(RoomPreset(matching: room)?.title ?? "Своё") {
+                ForEach(RoomPreset.menuOrder) { preset in
+                    Button(preset.title) { store.selectRoom(preset.acoustics) }
+                }
             }
+            .accessibilityLabel("Пресет помещения")
+            .help("Пресет - стартовая точка для ползунков")
         }
-        .accessibilityLabel("Пресет помещения")
-        .help("Пресет - стартовая точка для ползунков")
 
         RoomSlider(title: "Размер", value: room.size, help: "Объём помещения: 20…5000 м³") {
             store.adjustRoom(RoomAcoustics(size: $0, echo: store.room.echo))
@@ -277,6 +272,7 @@ private struct RoomSlider: View {
                 if editing { onBegin() } else { onEnd() }
             })
             .labelsHidden()
+            .controlSize(Metrics.sliderSize)
             .accessibilityLabel(title)
         }
         .help(help)

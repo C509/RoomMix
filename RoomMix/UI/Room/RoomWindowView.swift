@@ -102,7 +102,7 @@ private struct RoomDetail: View {
             RoomCanvas(store: store, selectedID: selection, onSelect: { pick($0) }, onDrop: drop)
                 .aspectRatio(1, contentMode: .fit)
                 // Свой отступ у плана уже есть (`RoomCanvas.margin`) - снаружи только чуть-чуть.
-                .padding(4)
+                .padding(Spacing.xs)
         }
     }
 

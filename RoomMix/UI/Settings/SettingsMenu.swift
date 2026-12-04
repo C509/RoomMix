@@ -18,6 +18,8 @@ struct SettingsMenu: View {
         } label: {
             Image(systemName: "ellipsis.circle")
         }
+        // Значок без рамки. `.menuStyle(.button)` (с рамкой, как «Комната» и «Выйти») в поповере зацикливает
+        // раскладку `preferredContentSize` - исключение AppKit, процесс падает (проверено 04.12).
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
