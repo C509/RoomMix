@@ -26,7 +26,7 @@
 - Если выход не наушники - режим "Комната" недоступен, источники автоматически переходят в стерео.
 
 ### 1.3 Дизайн
-- Menu bar-приложение: иконка в строке меню (SF Symbol), поповер шириной ~320 pt, глобальный хоткей ⌃⌥M - всегда.
+- Menu bar-приложение: иконка в строке меню («Кольца» из иконки приложения одним цветом, шаблон), поповер шириной ~320 pt, глобальный хоткей ⌃⌥M - всегда.
   Пока открыто окно «Комната» (в том числе свёрнуто), RoomMix - обычное приложение: Dock, ⌘Tab, Mission Control,
   Stage Manager (своя группа; с «Поверх других окон» - над любой группой) и главное меню RoomMix / Правка /
   Комната (⌘0, «Поверх других окон», «Сохранить сцену…») / Окно (⌘W, ⌘M). Клик по Dock показывает окно.
@@ -146,6 +146,7 @@ RoomMix/
 │  │                            RoomWindowController, GlobalHotKey, LoginItem, TerminationSignals,
 │  │                            SnapshotMode (Debug), Info.plist, entitlements
 │  ├─ AppIcon.icon/             иконка приложения: icon.json + SVG-слои (Icon Composer, без GUI)
+│  ├─ Assets.xcassets/          MenuBarIcon - иконка строки меню (SVG-шаблон из Tools/menubar-icon.py)
 │  ├─ UI/
 │  │  ├─ Mixer/                 MixerPopoverView, AppRowView, LevelMeterView
 │  │  ├─ Room/                  RoomWindowView, RoomCanvas, RoomPanel, SourceBadge, ListenerView, SceneMenu
@@ -165,6 +166,7 @@ RoomMix/
    ├─ lint.sh                   автоматическая проверка правил CLAUDE.md
    ├─ snapshot.sh               снимки окна в build/snapshots (make snapshots)
    ├─ icon.sh                   превью иконки (PNG 1024 / 32, светлая / тёмная) в build/icon-options (make icon)
+   ├─ menubar-icon.py           SVG иконки строки меню (Assets.xcassets/MenuBarIcon)
    └─ tonegen/                  CLI: тон / розовый шум / щелчки для ручной проверки позиций
 ```
 
@@ -360,7 +362,10 @@ RoomMix/
 `automatic-gradient` синего. В тёмной теме система перекрашивает светлые слои в цвет фона, поэтому у белых
 слоёв `fill-specializations` для `dark`, а прозрачность - свойством слоя `opacity`, не в SVG.
 Подключение: `.icon` в ресурсах таргета + `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` -> actool даёт
-`Assets.car`, `AppIcon.icns`, `CFBundleIconName`. Ниже - исходная постановка.
+`Assets.car`, `AppIcon.icns`, `CFBundleIconName`.
+Дополнение (04.12, по просьбе пользователя): иконка в строке меню - те же «Кольца» одним цветом вместо SF Symbol
+`slider.horizontal.3`: `Assets.xcassets/MenuBarIcon` (SVG 18×18 pt, `template-rendering-intent: template`),
+SVG генерирует `Tools/menubar-icon.py` (дуги колец с вырезами под источниками). Ниже - исходная постановка.
 
 - Своя иконка в стиле macOS 27: слои под Liquid Glass, если собирается формат `.icon` (Icon Composer), иначе
   `AppIcon` в `Assets.xcassets` со всеми размерами. Идея: «комната» + источники звука вокруг слушателя,

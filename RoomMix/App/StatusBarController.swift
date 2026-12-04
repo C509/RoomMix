@@ -18,7 +18,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         super.init()
 
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "RoomMix")
+            button.image = Self.menuBarIcon
             button.target = self
             button.action = #selector(statusItemClicked)
         }
@@ -35,6 +35,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         // Поповер следует за высотой списка приложений.
         host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
+    }
+
+    /// «Кольца» из иконки приложения одним цветом (`Assets.xcassets/MenuBarIcon`, SVG из `Tools/menubar-icon.py`).
+    /// Шаблон: строка меню сама красит его под светлую / тёмную тему и подсветку при открытом поповере.
+    static var menuBarIcon: NSImage? {
+        let image = NSImage(named: "MenuBarIcon")
+        image?.isTemplate = true
+        image?.accessibilityDescription = "RoomMix"
+        return image
     }
 
     func togglePopover() {
