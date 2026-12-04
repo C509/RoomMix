@@ -12,9 +12,8 @@ struct RoomPanel: View {
     /// Меняется, когда источник выбрали на плане: панель докручивает до его настроек.
     var revealToken = 0
 
-    static let width: CGFloat = 260
-    /// Одна высота строк панели (переключатель, степпер, ползунок, текст).
-    static let rowHeight: CGFloat = 28
+    /// 280, а не 260: в строку должны помещаться regular-сегменты «Нет / Предмет / Стена» (`Metrics.controlSize`).
+    static let width: CGFloat = 280
     /// Последняя строка "Выбранного источника": `scrollTo` по самой `Section` в `List` не работает.
     static let selectedSectionID = "selected"
 
@@ -40,7 +39,7 @@ struct RoomPanel: View {
             .listStyle(.sidebar)
             // Прокрученные строки уходят под стеклянный toolbar мягко, без резкого края.
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .environment(\.defaultMinListRowHeight, Self.rowHeight)
+            .environment(\.defaultMinListRowHeight, Metrics.rowMinHeight)
             .animation(.default, value: store.sources.map(\.id))
             .onChange(of: revealToken) { reveal(proxy) }
             .onAppear { if selection != nil { reveal(proxy) } }
@@ -104,20 +103,20 @@ private struct SourcesSection: View {
 }
 
 /// Выделенная строка - мягкая подложка и рамка акцента: ползунок и проценты остаются видны.
+/// Поля `Spacing.s` со всех сторон - от иконки, процента и индикатора уровня до обводки одно расстояние.
 private struct SourceRowSelection: ViewModifier {
     let isSelected: Bool
     let select: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .padding(.vertical, Spacing.s / 2)
-            .padding(.horizontal, Spacing.s)
+            .padding(Spacing.s)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
                         .fill(Color.accentColor.opacity(0.15))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
                                 .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1)
                         }
                 }
@@ -125,7 +124,8 @@ private struct SourceRowSelection: ViewModifier {
             .contentShape(.rect)
             // Клик по ползунку или кнопке тоже выделяет строку - это та же строка, вреда нет.
             .simultaneousGesture(TapGesture().onEnded(select))
-            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+            // Строки вплотную: между содержимым соседних строк и так 2 × `Spacing.s` полей.
+            .listRowInsets(EdgeInsets())
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityAction(named: "Выбрать", select)
     }
@@ -137,16 +137,39 @@ private struct SelectedSourceSection: View {
     let channel: MixerChannel
 
     var body: some View {
-        if channel.prefersRoom, store.isHeadphones {
+        let inRoom = channel.prefersRoom && store.isHeadphones
+        if inRoom {
             RoomSourceControls(store: store, channel: channel)
-        } else {
-            Button("Поместить в комнату") { store.setRoom(true, for: channel) }
-                .disabled(!store.isHeadphones)
-                .help(store.isHeadphones ? "Поставить источник на план" : "Комната доступна только в наушниках")
         }
-        Button("Громкость 100 %") { channel.volume = 1 }
-            .disabled(MixerChannel.isUnity(channel.volume))
-            .id(RoomPanel.selectedSectionID)
+        // Обе кнопки - одна строка списка: расстояние между ними задаёт `Spacing.s`, а не `List`.
+        PanelBlock {
+            if inRoom {
+                Button("Вернуть в микшер") { store.setRoom(false, for: channel) }
+            } else {
+                Button("Поместить в комнату") { store.setRoom(true, for: channel) }
+                    .disabled(!store.isHeadphones)
+                    .help(store.isHeadphones ? "Поставить источник на план" : "Комната доступна только в наушниках")
+            }
+            Button("Громкость 100 %") { channel.volume = 1 }
+                .disabled(MixerChannel.isUnity(channel.volume))
+        }
+        .id(RoomPanel.selectedSectionID)
+    }
+}
+
+/// Блок контролов панели на всю ширину строки: кнопки и сегменты одного размера (`Metrics.controlSize`),
+/// друг под другом через `Spacing.s`. Правый край у всех блоков панели один. Своих полей сверху и снизу нет:
+/// между строками `List` сам даёт те же `Spacing.s`, и соседние блоки отстоят друг от друга так же, как кнопки внутри.
+struct PanelBlock<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            content
+        }
+        .controlSize(Metrics.controlSize)
+        .buttonSizing(.flexible)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -158,7 +181,7 @@ private struct RoomSourceControls: View {
         let position = channel.position ?? .front
         ValueRow(title: "Где", value: "\(RoomGeometry.distanceLabel(position)) · \(RoomGeometry.directionLabel(position))")
         LabeledContent("Высота") {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.s) {
                 Text(RoomGeometry.heightLabel(position.y))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -181,29 +204,25 @@ private struct RoomSourceControls: View {
         LabeledContent("Фон") {
             Toggle("Фон", isOn: Binding(get: { channel.isBackground }, set: { store.setBackground($0, for: channel) }))
                 .toggleStyle(.switch)
-                .controlSize(.mini)
+                .controlSize(Metrics.switchSize)
                 .labelsHidden()
         }
         .help("Источник уходит назад-вбок за критическое расстояние, приглушаются верха и пики")
 
-        VStack(alignment: .leading, spacing: Spacing.s) {
+        // Подпись над сегментами: рядом с ней три сегмента в узкую панель не помещаются.
+        PanelBlock {
             Text("Препятствие")
-            // Узкая панель: малые сегменты и короткие подписи, иначе "За стеной" вылезает за окно.
             Picker("Препятствие", selection: Binding(get: { channel.barrier }, set: { channel.barrier = $0 })) {
                 Text("Нет").tag(AcousticsModel.Barrier.none)
                 Text("Предмет").tag(AcousticsModel.Barrier.object)
                 Text("Стена").tag(AcousticsModel.Barrier.wall)
             }
             .pickerStyle(.segmented)
-            .controlSize(.small)
             .labelsHidden()
-            .fixedSize() // по левому краю, как кнопки ниже: на macOS сегменты не растягиваются, а центруются
+
             .help("Предмет глушит только прямой звук, стена - и прямой, и отражения")
             .accessibilityLabel("Препятствие")
         }
-        .padding(.vertical, 4)
-
-        Button("Вернуть в микшер") { store.setRoom(false, for: channel) }
     }
 }
 

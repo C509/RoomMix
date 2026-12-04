@@ -13,7 +13,7 @@ struct AppRowView: View {
     let setRoom: (Bool) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.s) {
                 icon
                 Text(source.name)
@@ -23,35 +23,36 @@ struct AppRowView: View {
                 VolumeResetButton(channel: channel)
             }
             .modifier(RoomDragHandle(source: source, isEnabled: dragsToRoom))
-            HStack(spacing: Spacing.s) {
-                Button {
-                    channel.isMuted.toggle()
-                } label: {
-                    Image(systemName: channel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .frame(width: 20) // колонка иконки приложения
-                }
-                .buttonStyle(.borderless)
-                .help(channel.isMuted ? "Включить звук" : "Выключить звук")
-                .accessibilityLabel(channel.isMuted ? "Включить звук" : "Выключить звук")
-
-                // Индикатор уровня - под ползунком, ровно по ширине его дорожки: строка на две линии, а не на три.
-                // `labelsHidden` обязателен: в строке List у ползунка без него слева пустое место под подпись,
-                // и дорожка сдвигалась относительно индикатора.
-                Slider(value: $channel.volume, in: 0...MixerChannel.maxVolume)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .accessibilityLabel("Громкость \(source.name)")
-                    .overlay(alignment: .bottom) {
-                        LevelMeterView(level: channel.level, isMuted: channel.isMuted)
-                            .offset(y: 4)
+            VStack(spacing: Metrics.meterGap) {
+                HStack(spacing: Spacing.s) {
+                    Button {
+                        channel.isMuted.toggle()
+                    } label: {
+                        Image(systemName: channel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .frame(width: Metrics.iconSize) // колонка иконки приложения
                     }
+                    .buttonStyle(.borderless)
+                    .help(channel.isMuted ? "Включить звук" : "Выключить звук")
+                    .accessibilityLabel(channel.isMuted ? "Включить звук" : "Выключить звук")
 
-                RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones, failed: channel.roomFailed) {
-                    // После сбоя клик - новая попытка включить комнату.
-                    setRoom(channel.roomFailed || !channel.prefersRoom)
+                    // `labelsHidden` обязателен: в строке List у ползунка без него слева пустое место под подпись,
+                    // и дорожка сдвигалась относительно индикатора.
+                    Slider(value: $channel.volume, in: 0...MixerChannel.maxVolume)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Громкость \(source.name)")
+
+                    RoomToggle(isOn: channel.prefersRoom, isAvailable: isHeadphones, failed: channel.roomFailed) {
+                        // После сбоя клик - новая попытка включить комнату.
+                        setRoom(channel.roomFailed || !channel.prefersRoom)
+                    }
                 }
+                // Индикатор уровня - под ползунком, ровно по ширине его дорожки (колонки mute и комнаты по бокам
+                // одной ширины `iconSize`). В раскладке, а не `overlay` + `offset`: иначе низ строки - ползунок,
+                // и рамка выделения прижималась к индикатору.
+                LevelMeterView(level: channel.level, isMuted: channel.isMuted)
+                    .padding(.horizontal, Metrics.iconSize + Spacing.s)
             }
-            .padding(.bottom, 2)
         }
         .contextMenu {
             Button("Громкость 100 %") { channel.volume = 1 }
@@ -64,7 +65,7 @@ extension AppRowView {
     fileprivate var icon: some View {
         Image(nsImage: AppIconCache.shared.icon(for: source))
             .resizable()
-            .frame(width: 20, height: 20)
+            .frame(width: Metrics.iconSize, height: Metrics.iconSize)
     }
 }
 
@@ -122,7 +123,7 @@ private struct RoomToggle: View {
             Image(systemName: failed && isOn ? "exclamationmark.triangle" : "circle.dotted.circle")
                 .symbolVariant(isOn && isAvailable && !failed ? .fill : .none)
                 .foregroundStyle(isOn && isAvailable && !failed ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .frame(width: 18)
+                .frame(width: Metrics.iconSize)
         }
         .buttonStyle(.borderless)
         .disabled(!isAvailable)
