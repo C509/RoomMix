@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import RoomMix
 
@@ -14,5 +14,11 @@ struct SmokeTests {
         let info = Bundle.main.infoDictionary ?? [:]
         #expect(info["CFBundleIconName"] as? String == "AppIcon")
         #expect(Bundle.main.url(forResource: "AppIcon", withExtension: "icns") != nil)
+    }
+
+    @Test @MainActor func menuBarIconIsTemplate() throws {
+        let image = try #require(StatusBarController.menuBarIcon)
+        #expect(image.isTemplate)
+        #expect(image.size == NSSize(width: 18, height: 18))
     }
 }
