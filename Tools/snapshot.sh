@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 APP=build/Build/Products/Debug/RoomMix.app
 OUT="$PWD/build/snapshots"
-SCENARIOS=${SCENARIOS:-"room empty noHeadphones iconAndText minimum popover"}
+SCENARIOS=${SCENARIOS:-"room empty noHeadphones iconAndText minimum popover mixerSource"}
 THEMES=${THEMES:-"light dark"}
 
 [ -d "$APP" ] || { echo "snapshot: нет $APP - сначала make build" >&2; exit 1; }

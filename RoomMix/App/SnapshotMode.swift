@@ -22,6 +22,8 @@ enum SnapshotScenario: String, CaseIterable, Sendable {
     case minimum
     /// Содержимое поповера.
     case popover
+    /// Выделен источник в микшере («Заметки»): рамка выделения строки и короткий «Выбранный источник» в кадре.
+    case mixerSource
 }
 
 struct SnapshotOptions: Sendable {
@@ -74,7 +76,7 @@ final class SnapshotRunner {
             let controller = RoomWindowController(
                 store: store,
                 snapshot: .init(
-                    selection: scenario == .empty || scenario == .noHeadphones ? nil : "com.apple.Safari",
+                    selection: Self.selection(for: scenario),
                     size: scenario == .minimum ? RoomWindowController.minimumSize : RoomWindowController.defaultSize,
                     iconAndText: scenario == .iconAndText
                 )
@@ -123,6 +125,14 @@ final class SnapshotRunner {
         window.makeKeyAndOrderFront(nil)
         popoverWindow = window
         return window
+    }
+
+    private static func selection(for scenario: SnapshotScenario) -> String? {
+        switch scenario {
+        case .empty, .noHeadphones: nil
+        case .mixerSource: "com.apple.Notes"
+        default: "com.apple.Safari"
+        }
     }
 
     /// Пять источников с иконками системных приложений: в комнате (выделенный, на высоте, «Фон», заглушённый)
